@@ -1,0 +1,41 @@
+#!/bin/sh
+# fata-wallpaper random | next
+# Без картинок hyprpaper не запускается и остается графитовый фон Hyprland.
+set -eu
+
+dir=$HOME/Pictures/Wallpapers/fata-morgana
+state=$HOME/.local/state/fata-morgana
+conf=${XDG_RUNTIME_DIR:?}/fata-hyprpaper.conf
+
+mode=${1:-random}
+case $mode in
+    random|next) ;;
+    *) echo "использование: fata-wallpaper [random|next]" >&2; exit 64 ;;
+esac
+
+list=$(find -L "$dir" -maxdepth 1 -type f \
+    \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' \) 2>/dev/null | sort)
+
+pkill -x hyprpaper || true
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+    pidof -q hyprpaper || break
+    sleep 0.1
+done
+[ -n "$list" ] || exit 0
+
+if [ "$mode" = next ]; then
+    current=$(cat "$state/wallpaper" 2>/dev/null || true)
+    current=$(printf '%s\n' "$list" | awk -v current="$current" '
+        NR == 1 { first = $0 }
+        found { print; printed = 1; exit }
+        $0 == current { found = 1 }
+        END { if (!printed) print first }')
+else
+    current=$(printf '%s\n' "$list" | shuf -n 1)
+fi
+[ -f "$current" ] || current=$(printf '%s\n' "$list" | head -n 1)
+
+mkdir -p "$state"
+printf '%s\n' "$current" > "$state/wallpaper"
+printf 'splash = false\n\nwallpaper {\n    monitor =\n    path = %s\n    fit_mode = cover\n}\n' "$current" > "$conf"
+exec hyprpaper -c "$conf"

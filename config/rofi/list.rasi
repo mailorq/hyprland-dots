@@ -1,0 +1,9 @@
+@import "theme.rasi"
+
+window {
+    width: 720px;
+}
+
+mainbox {
+    children: [ "panel" ];
+}

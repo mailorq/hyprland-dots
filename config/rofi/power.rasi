@@ -1,0 +1,20 @@
+@import "theme.rasi"
+
+window {
+    width: 620px;
+}
+
+art {
+    width: 294px;
+    height: 420px;
+    background-image: url("~/.local/share/fata-morgana/current/power.jpg", height);
+}
+
+listview {
+    lines: 5;
+    fixed-height: false;
+}
+
+inputbar {
+    children: [ "prompt" ];
+}

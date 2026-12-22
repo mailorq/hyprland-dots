@@ -1,0 +1,13 @@
+#!/bin/sh
+"$HOME/.local/bin/fata-art" link power || true
+
+choice=$(printf '%s\n' Заблокировать Сон Выйти Перезагрузить Выключить |
+    rofi -dmenu -i -no-custom -p "☾" -theme power) || exit 0
+
+case $choice in
+    Заблокировать) exec loginctl lock-session ;;
+    Сон) exec systemctl suspend ;;
+    Выйти) exec hyprctl dispatch 'hl.dsp.exit()' ;;
+    Перезагрузить) exec systemctl reboot ;;
+    Выключить) exec systemctl poweroff ;;
+esac
