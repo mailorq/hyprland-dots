@@ -1,7 +1,7 @@
 #!/bin/sh
 # История буфера обмена. Отмена ничего не меняет.
 set -eu
-choice=$(cliphist list | rofi -dmenu -p буфер -display-columns 2 -theme list) || exit 0
+choice=$(cliphist list | rofi -dmenu -no-custom -p буфер -display-columns 2 -theme list) || exit 0
 if [ -n "$choice" ]; then
     printf '%s\n' "$choice" | cliphist decode | wl-copy
 fi

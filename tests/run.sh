@@ -181,6 +181,9 @@ check "osd сообщает о выключенном звуке" grep -q '^noti
 PATH=$case_dir:$PATH "$osd" brightness down
 check "osd яркости" grep -q '^notify-send .*int:value:47 Яркость 47%' "$log"
 check "osd без аргументов отклоняется" refused "$osd"
+check "osd называет себя" grep -q '^notify-send -a fata-osd ' "$log"
+check "полоса osd не попадает в историю" \
+    test "$(grep -A1 -x '\[app-name=fata-osd\]' "$repo/config/mako/config" | tail -n 1)" = history=0
 
 printf '#!/bin/sh\ncat >"%s"\n' "$case_dir/keys.txt" >"$case_dir/rofi"
 chmod +x "$case_dir/rofi"
@@ -212,6 +215,9 @@ check "отмена не очищает буфер" test $? = 0 -a -z "$(grep '^
 printf '#!/bin/sh\nprintf "7\\tзапись\\n"\n' >"$case_dir/rofi"
 PATH=$case_dir:$PATH "$HOME/.local/bin/fata-clipboard"
 check "выбранная запись уходит в буфер" grep -q '^wl-copy' "$log"
+printf '#!/bin/sh\necho "rofi $*" >>"%s"\n' "$log" >"$case_dir/rofi"
+PATH=$case_dir:$PATH "$HOME/.local/bin/fata-clipboard"
+check "набранный текст не заменяет запись" grep -q '^rofi .*-no-custom' "$log"
 
 mv "$repo/assets/art/fata-morgana" "$case_dir/arts"
 mkdir "$repo/assets/art/fata-morgana"

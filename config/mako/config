@@ -31,3 +31,6 @@ text-color=#c8ccd4
 background-color=#6e2f36f2
 border-color=#e4e7eb
 default-timeout=0
+
+[app-name=fata-osd]
+history=0
