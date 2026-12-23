@@ -25,7 +25,7 @@ mainbox {
 
 art {
     expand: false;
-    width: 336px;
+    width: 334px;
     height: 480px;
     border-radius: 10px 0px 0px 10px;
     background-color: @ink;

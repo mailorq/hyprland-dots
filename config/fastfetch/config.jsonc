@@ -3,8 +3,8 @@
   "logo": {
     "type": "kitty-icat",
     "source": "$HOME/.local/share/fata-morgana/current/fetch.jpg",
-    "width": 34,
-    "height": 22,
+    "width": 30,
+    "height": 20,
     "padding": { "top": 1, "right": 3 }
   },
   "display": {
@@ -16,16 +16,16 @@
     "separator",
     "os",
     "host",
-    "kernel",
+    { "type": "kernel", "format": "{release}" },
     "uptime",
     "packages",
     "shell",
     "wm",
     "terminal",
     "cpu",
-    "gpu",
+    { "type": "gpu", "format": "{name}" },
     "memory",
-    "disk",
+    { "type": "disk", "format": "{size-used} / {size-total}" },
     "battery",
     "break",
     "colors"

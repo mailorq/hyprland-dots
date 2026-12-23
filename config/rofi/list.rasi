@@ -7,3 +7,7 @@ window {
 mainbox {
     children: [ "panel" ];
 }
+
+element-icon {
+    enabled: false;
+}

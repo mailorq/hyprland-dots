@@ -7,16 +7,10 @@
   "margin-right": 12,
   "spacing": 6,
 
-  "modules-left": ["custom/menu", "hyprland/workspaces", "hyprland/window"],
+  "modules-left": ["hyprland/workspaces", "hyprland/window"],
   "modules-center": ["clock"],
-  "modules-right": ["hyprland/language", "pulseaudio", "network", "backlight", "battery", "tray"],
+  "modules-right": ["hyprland/language", "pulseaudio", "network", "battery", "tray"],
 
-  "custom/menu": {
-    "format": "\uf186",
-    "tooltip": false,
-    "on-click": "~/.local/bin/fata-menu",
-    "on-click-right": "~/.local/bin/fata-power"
-  },
   "hyprland/workspaces": {
     "format": "{id}",
     "all-outputs": true,
@@ -25,7 +19,7 @@
   },
   "hyprland/window": {
     "format": "{title}",
-    "max-length": 48,
+    "max-length": 40,
     "separate-outputs": true
   },
   "clock": {
@@ -53,11 +47,6 @@
     "tooltip-format-wifi": "{essid}\n{ipaddr}",
     "tooltip-format-ethernet": "{ifname}\n{ipaddr}",
     "on-click": "kitty --class fata-float nmtui"
-  },
-  "backlight": {
-    "format": "\uf185  {percent}%",
-    "on-scroll-up": "brightnessctl -e4 -n2 set 2%+",
-    "on-scroll-down": "brightnessctl -e4 -n2 set 2%-"
   },
   "battery": {
     "interval": 30,
