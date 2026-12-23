@@ -39,9 +39,12 @@ case $1 in
         ;;
 esac
 EOF
-# Обрывает установщик сразу после переноса нужного файла.
+# Обрывает установщик сразу после переноса нужного файла или не дает его перенести.
 cat >"$stubs/mv" <<'EOF'
 #!/bin/sh
+if [ -n "${FAIL_MV:-}" ]; then
+    case "$*" in *"$FAIL_MV"*) exit 1 ;; esac
+fi
 /bin/mv "$@"
 status=$?
 if [ -n "${KILL_AFTER_MV:-}" ]; then
@@ -407,17 +410,6 @@ check "второй цикл возвращает свои файлы" grep -qx 
 check "второй цикл возвращает свою тему" test "$(gsettings get org.gnome.desktop.interface gtk-theme)" = "'Second'"
 check "копии первого цикла не удалены" grep -rqx mid-kitty "$HOME/.local/state/fata-morgana/backups"
 
-fresh explicit
-gsettings set org.gnome.desktop.interface gtk-theme First
-setup
-setup --restore "$(find "$HOME/.local/state/fata-morgana/backups" -mindepth 1 -maxdepth 1 -type d)"
-check "откат по каталогу проходит" test $? = 0
-gsettings set org.gnome.desktop.interface gtk-theme Second
-setup
-setup --restore
-check "после отката по каталогу новый цикл возвращает свою тему" \
-    test "$(gsettings get org.gnome.desktop.interface gtk-theme)" = "'Second'"
-
 fresh settings-twice
 gsettings set org.gnome.desktop.interface gtk-theme First
 setup
@@ -436,15 +428,6 @@ check "без шины откат не говорит об успехе" refused
 setup --restore
 check "с шиной тема возвращается" test "$(gsettings get org.gnome.desktop.interface gtk-theme)" = "'Mine'"
 
-fresh timezone
-TZ=UTC-5 setup
-rm "$HOME/.config/kitty"
-mkdir "$HOME/.config/kitty"
-echo mid-kitty >"$HOME/.config/kitty/kitty.conf"
-TZ=UTC setup
-TZ=UTC setup --restore
-check "смена часового пояса не меняет порядок бэкапов" originals_back
-
 # Репозиторий внутри каталога, который установщик заменяет.
 for place in hypr kitty/dots; do
     fresh "self-${place%/*}"
@@ -461,6 +444,115 @@ done
 fresh relative
 (cd "$case_dir" && XDG_CONFIG_HOME=rel setup)
 check "относительный XDG_CONFIG_HOME не используется" test -L "$HOME/.config/hypr" -a ! -e "$case_dir/rel"
+
+# Занята цель, копия которой есть только во втором бэкапе.
+fresh partial
+gsettings set org.gnome.desktop.interface gtk-theme First
+setup
+rm "$HOME/.config/waybar" "$HOME/.config/kitty"
+mkdir "$HOME/.config/waybar" "$HOME/.config/kitty"
+echo mid-kitty >"$HOME/.config/kitty/kitty.conf"
+gsettings set org.gnome.desktop.interface gtk-theme Middle
+setup
+rm "$HOME/.config/waybar"
+mkdir "$HOME/.config/waybar"
+check "откат с занятой целью неполный" refused setup --restore
+rm -r "$HOME/.config/waybar"
+check "повтор после освобождения цели проходит" setup --restore
+check "повтор возвращает исходные файлы, а не промежуточные" originals_back
+check "повтор оставляет первую тему" test "$(gsettings get org.gnome.desktop.interface gtk-theme)" = "'First'"
+
+# После неполного отката поставили заново: исходное все равно возвращается целиком.
+fresh partial-reinstall
+gsettings set org.gnome.desktop.interface gtk-theme First
+setup
+rm "$HOME/.config/kitty"
+mkdir "$HOME/.config/kitty"
+echo new-kitty >"$HOME/.config/kitty/kitty.conf"
+check "откат с занятой kitty неполный" refused setup --restore
+setup
+setup --restore
+check "переустановка поверх неполного отката возвращает все" originals_back
+check "и первую тему" test "$(gsettings get org.gnome.desktop.interface gtk-theme)" = "'First'"
+check "занимавший цель файл остался в бэкапе" grep -rqx new-kitty "$HOME/.local/state/fata-morgana/backups"
+
+fresh chosen
+gsettings set org.gnome.desktop.interface gtk-theme First
+setup
+rm "$HOME/.config/kitty"
+mkdir "$HOME/.config/kitty"
+setup --restore
+gsettings set org.gnome.desktop.interface gtk-theme Chosen
+rm -r "$HOME/.config/kitty"
+setup --restore
+check "повтор не меняет уже возвращенную тему" test "$(gsettings get org.gnome.desktop.interface gtk-theme)" = "'Chosen'"
+
+fresh restore-killed
+setup
+rm "$HOME/.config/kitty"
+mkdir "$HOME/.config/kitty"
+echo mid-kitty >"$HOME/.config/kitty/kitty.conf"
+setup
+{ KILL_AFTER_MV=/.config/kitty setup --restore; } 2>/dev/null
+status=$?
+unset KILL_AFTER_MV
+check "обрыв отката действительно случился" test "$status" = 137
+check "повтор после обрыва отката проходит" setup --restore
+check "после обрыва отката исходное на месте" originals_back
+setup
+setup --restore
+check "следующий цикл после обрыва чистый" originals_back
+
+fresh restore-mvfail
+setup
+rm "$HOME/.config/kitty"
+mkdir "$HOME/.config/kitty"
+echo mid-kitty >"$HOME/.config/kitty/kitty.conf"
+setup
+first=$(find "$HOME/.local/state/fata-morgana/backups" -mindepth 1 -maxdepth 1 -type d | sort | head -n 1)
+FAIL_MV=$first setup --restore
+check "сбой переноса дает ненулевой код" test $? = 1
+check "промежуточный файл не выдается за исходный" test ! -e "$HOME/.config/kitty"
+setup --restore
+check "повтор после сбоя переноса возвращает исходное" originals_back
+
+fresh nogsettings
+gsettings set org.gnome.desktop.interface gtk-theme Mine
+setup
+mkdir "$case_dir/tools"
+ln -s "$stubs"/* /usr/bin/* "$case_dir/tools/" 2>/dev/null
+rm "$case_dir/tools/gsettings"
+check "без gsettings откат не говорит об успехе" \
+    refused env PATH="$case_dir/tools" timeout 120 bash "$repo/install.sh" --no-packages --restore
+setup --restore
+check "с gsettings тема возвращается" test "$(gsettings get org.gnome.desktop.interface gtk-theme)" = "'Mine'"
+
+fresh clock
+setup
+rm "$HOME/.config/kitty"
+mkdir "$HOME/.config/kitty"
+echo mid-kitty >"$HOME/.config/kitty/kitty.conf"
+printf '#!/bin/sh\necho 19990101-000000\n' >"$case_dir/date"
+chmod +x "$case_dir/date"
+PATH=$case_dir:$PATH setup
+setup --restore
+check "переведенные назад часы не меняют порядок бэкапов" originals_back
+
+fresh linked-state
+setup
+mv "$HOME/.local/state/fata-morgana/backups" "$case_dir/store"
+ln -s "$case_dir/store" "$HOME/.local/state/fata-morgana/backups"
+setup --restore
+check "каталог бэкапов может быть ссылкой" originals_back
+
+fresh linked-config
+mv "$HOME/.config" "$HOME/dotconfig"
+ln -s dotconfig "$HOME/.config"
+rm -r "$HOME/dotconfig/hypr"
+mv "$repo" "$HOME/dotconfig/hypr"
+repo=$HOME/dotconfig/hypr
+check "репозиторий под ~/.config-ссылкой отклоняется" refused setup --dry-run
+check "restore не принимает каталог" refused setup --restore /tmp
 
 fresh foreign
 other=$HOME/.local/state/fata-morgana/backups/20250101T000000Z-1

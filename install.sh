@@ -14,7 +14,6 @@ dry_run=0
 with_packages=1
 with_optional=0
 restore_mode=0
-restore_dir=
 backup_dir=
 skipped=0
 
@@ -24,7 +23,7 @@ usage() {
   --dry-run        показать действия, ничего не меняя
   --no-packages    только конфиги, без установки пакетов
   --optional       поставить и необязательные пакеты
-  --restore [DIR]  вернуть то, что было до установки (или только из бэкапа DIR)
+  --restore        вернуть то, что было до установки
 EOF
 }
 
@@ -96,14 +95,21 @@ check_target() {
     parent=$(realpath -m -- "$(dirname -- "$2")")
     [[ $parent/ != "$repo"/* ]] ||
         die "каталог $(dirname -- "$2") ведет внутрь репозитория, уберите эту ссылку"
-    [[ -L $2 || $repo/ != "$parent/${2##*/}"/* ]] ||
+    [[ $repo/ != "$parent/${2##*/}"/* ]] ||
         die "репозиторий лежит в $2, который будет заменен: перенесите его, например в $HOME/hyprland-dots"
 }
 
+# Номер задает порядок отката: часам при двойной загрузке с Windows верить нельзя.
 new_backup() {
     [[ -z $backup_dir ]] || return 0
-    # Имя по UTC: откат идет в порядке имен.
-    backup_dir=$backups/$(date -u +%Y%m%d-%H%M%S-%N)
+    local dir name last=0
+    for dir in "$backups"/*/; do
+        name=${dir%/}
+        name=${name##*/}
+        [[ $name =~ ^([0-9]{4})- ]] && ((10#${BASH_REMATCH[1]} > last)) && last=$((10#${BASH_REMATCH[1]}))
+    done
+    printf -v name '%04d-%s' $((last + 1)) "$(date +%Y%m%d-%H%M%S)"
+    backup_dir=$backups/$name
     run mkdir -p "$backup_dir"
 }
 
@@ -118,17 +124,14 @@ pending_backups() {
     while read -r dir; do
         [[ -f $dir/manifest.tsv || -f $dir/gsettings.tsv ]] || continue
         [[ -e $dir/restored ]] || printf '%s\n' "$dir"
-    done < <(find "$backups" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort)
+    done < <(find "$backups/" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort)
 }
 
 # Ссылка в этот репозиторий или поставленная прежним запуском из другой копии.
 ours() {
     [[ -L $1 ]] || return 1
     [[ $(readlink -f -- "$1") != "$repo"/* ]] || return 0
-    local dir
-    while read -r dir; do
-        cat "$dir/manifest.tsv" 2>/dev/null || true
-    done < <(pending_backups) |
+    cat "$backups"/*/manifest.tsv 2>/dev/null |
         target=$1 text=$(readlink -- "$1") awk -F '\t' '
             $1 == ENVIRON["target"] && $2 == ENVIRON["text"] { found = 1 }
             END { exit !found }'
@@ -275,78 +278,90 @@ remove_ours() {
     done <"$dir/manifest.tsv"
 }
 
+# Что из бэкапа откат уже отработал: отложенные копии и возвращенные настройки.
+handled() { grep -qxF -- "$2" "$1/handled" 2>/dev/null; }
+mark_handled() { ((dry_run)) || printf '%s\n' "$2" >>"$1/handled"; }
+
+# Для каждой цели берется самая ранняя копия. Более поздние откладываются до
+# первого переноса, чтобы повтор после сбоя или обрыва не принял их за исходные.
 return_originals() {
-    local dir=$1 target text saved
-    [[ -f $dir/manifest.tsv ]] || return 0
-    while IFS=$'\t' read -r target text saved; do
-        [[ $text != seed && -n $saved ]] || continue
-        [[ -e $dir/$saved || -L $dir/$saved ]] || continue
-        if [[ -n ${returned[$target]:-} ]]; then
-            say "более поздняя копия оставлена в бэкапе: $dir/$saved"
-            continue
-        fi
-        # И при неудаче: более поздние копии остаются в бэкапе.
-        returned[$target]=1
+    local dir target text saved
+    local -A copy=()
+    local -a order=()
+    for dir in "$@"; do
+        [[ -f $dir/manifest.tsv ]] || continue
+        while IFS=$'\t' read -r target text saved; do
+            [[ $text != seed && -n $saved ]] || continue
+            [[ -e $dir/$saved || -L $dir/$saved ]] || continue
+            ! handled "$dir" "$saved" || continue
+            if [[ -z ${copy[$target]:-} ]]; then
+                copy[$target]=$dir/$saved
+                order+=("$target")
+            else
+                mark_handled "$dir" "$saved"
+                say "более поздняя копия оставлена в бэкапе: $dir/$saved"
+            fi
+        done <"$dir/manifest.tsv"
+    done
+    for target in "${order[@]}"; do
+        saved=${copy[$target]}
         if [[ -z ${removed[$target]:-} ]] && [[ -e $target || -L $target ]]; then
-            say "пропуск, цель занята: $target (копия в $dir/$saved)"
-            failed[$dir]=1
-        elif ! { run mkdir -p "$(dirname -- "$target")" && run mv -- "$dir/$saved" "$target"; }; then
-            say "не удалось вернуть: $target (копия в $dir/$saved)"
-            failed[$dir]=1
+            say "пропуск, цель занята: $target (копия в $saved)"
+            skipped=1
+        elif ! { run mkdir -p "$(dirname -- "$target")" && run mv -- "$saved" "$target"; }; then
+            say "не удалось вернуть: $target (копия в $saved)"
+            skipped=1
         fi
-    done <"$dir/manifest.tsv"
+    done
 }
 
+# То же для настроек. Возвращенную повтор не трогает: ее могли сменить вручную.
 restore_settings() {
-    command -v gsettings >/dev/null || return 0
     local dir key value
-    local -A seen=()
+    local -A from=() first=()
     for dir in "$@"; do
         [[ -f $dir/gsettings.tsv ]] || continue
         while IFS=$'\t' read -r key value; do
-            [[ -z ${seen[$key]:-} ]] || continue
-            seen[$key]=1
-            if ((dry_run)); then
-                say "  + gsettings set org.gnome.desktop.interface $key $value"
-            elif ! set_setting "$key" "$value"; then
-                say "не удалось вернуть настройку $key"
-                failed[$dir]=1
+            ! handled "$dir" "$key" || continue
+            if [[ -z ${from[$key]:-} ]]; then
+                from[$key]=$dir
+                first[$key]=$value
+            else
+                mark_handled "$dir" "$key"
             fi
         done <"$dir/gsettings.tsv"
+    done
+    for key in "${!from[@]}"; do
+        if ((dry_run)); then
+            say "  + gsettings set org.gnome.desktop.interface $key ${first[$key]}"
+        elif set_setting "$key" "${first[$key]}"; then
+            mark_handled "${from[$key]}" "$key"
+        else
+            say "не удалось вернуть настройку $key"
+            skipped=1
+        fi
     done
 }
 
 restore() {
     local dir
     local -a dirs
-    local -A removed=() returned=() failed=()
-    if [[ -n $restore_dir ]]; then
-        [[ -f $restore_dir/manifest.tsv || -f $restore_dir/gsettings.tsv ]] ||
-            die "это не бэкап: $restore_dir"
-        dirs=("$restore_dir")
-    else
-        mapfile -t dirs < <(pending_backups)
-        if ((!${#dirs[@]})); then
-            compgen -G "$backups/*/restored" >/dev/null || die "бэкапов нет в $backups"
-            say "откатывать нечего: прежние бэкапы уже возвращены"
-            return 0
-        fi
+    local -A removed=()
+    mapfile -t dirs < <(pending_backups)
+    if ((!${#dirs[@]})); then
+        compgen -G "$backups/*/restored" >/dev/null || die "бэкапов нет в $backups"
+        say "Откатывать нечего: прежние бэкапы уже возвращены."
+        exit 0
     fi
     for dir in "${dirs[@]}"; do
         remove_ours "$dir"
     done
-    # От старых к новым: возвращается то, что было до первой установки.
-    for dir in "${dirs[@]}"; do
-        return_originals "$dir"
-    done
+    return_originals "${dirs[@]}"
     restore_settings "${dirs[@]}"
-    # Возвращенный целиком бэкап следующий откат не берет, копии в нем остаются.
+    # Полный откат закрывает цикл: следующая установка запоминает все заново.
+    ((dry_run || skipped)) && return 0
     for dir in "${dirs[@]}"; do
-        if [[ -n ${failed[$dir]:-} ]]; then
-            skipped=1
-        elif ((!dry_run)); then
-            : >"$dir/restored"
-        fi
+        : >"$dir/restored"
     done
 }
 
@@ -355,13 +370,7 @@ while (($#)); do
         --dry-run) dry_run=1 ;;
         --no-packages) with_packages=0 ;;
         --optional) with_optional=1 ;;
-        --restore)
-            restore_mode=1
-            if [[ -n ${2:-} && $2 != --* ]]; then
-                restore_dir=$2
-                shift
-            fi
-            ;;
+        --restore) restore_mode=1 ;;
         -h | --help)
             usage
             exit 0
