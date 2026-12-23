@@ -2,7 +2,7 @@
 "$HOME/.local/bin/fata-art" link power || true
 
 choice=$(printf '%s\n' Заблокировать Сон Выйти Перезагрузить Выключить |
-    rofi -dmenu -i -no-custom -p "☾" -theme power) || exit 0
+    rofi -dmenu -i -no-custom -theme power) || exit 0
 
 case $choice in
     Заблокировать) exec loginctl lock-session ;;
