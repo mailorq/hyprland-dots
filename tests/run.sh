@@ -1,0 +1,315 @@
+#!/usr/bin/env bash
+# Установщик и скрипты на временном HOME; системные команды подменены заглушками.
+# Запуск в Linux: bash tests/run.sh
+set -u
+source_repo=$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+fails=0
+
+ok() { printf 'ok   %s\n' "$1"; }
+bad() { printf 'FAIL %s\n' "$1"; fails=$((fails + 1)); }
+check() { local name=$1; shift; if "$@" >/dev/null 2>&1; then ok "$name"; else bad "$name"; fi; }
+refused() { ! "$@"; }
+
+stubs=$work/stubs
+log=$work/calls.log
+mkdir -p "$stubs"
+for name in sudo pacman systemctl hyprpaper hyprlock rofi slurp wl-copy cliphist notify-send loginctl hyprctl pkill Hyprland; do
+    printf '#!/bin/sh\necho "%s $*" >>"%s"\n' "$name" "$log" >"$stubs/$name"
+done
+printf '#!/bin/sh\nexit 1\n' >"$stubs/pidof"
+cat >"$stubs/grim" <<EOF
+#!/bin/sh
+echo "grim \$*" >>"$log"
+for last; do :; done
+: >"\$last"
+EOF
+cat >"$stubs/gsettings" <<'EOF'
+#!/bin/sh
+dir=$HOME/.gsettings-stub
+case $1 in
+    get) cat "$dir/$3" 2>/dev/null || echo "''" ;;
+    set)
+        mkdir -p "$dir"
+        case $4 in \'*) printf '%s\n' "$4" ;; *) printf "'%s'\n" "$4" ;; esac >"$dir/$3"
+        ;;
+esac
+EOF
+# Обрывает установщик сразу после переноса нужного файла.
+cat >"$stubs/mv" <<'EOF'
+#!/bin/sh
+/bin/mv "$@"
+status=$?
+if [ -n "${KILL_AFTER_MV:-}" ]; then
+    case "$*" in *"$KILL_AFTER_MV"*) kill -9 "$PPID" ;; esac
+fi
+exit $status
+EOF
+chmod +x "$stubs"/*
+export PATH=$stubs:$PATH
+unset XDG_CONFIG_HOME
+export FATA_OS_RELEASE=$work/os-release
+printf 'ID=cachyos\nID_LIKE=arch\n' >"$FATA_OS_RELEASE"
+
+# fresh <имя>: чистый HOME с прежними конфигами и копия репозитория.
+fresh() {
+    case_dir=$work/$1
+    repo=$case_dir/repo
+    export HOME=$case_dir/home XDG_RUNTIME_DIR=$case_dir/run
+    mkdir -p "$repo" "$HOME/.config/hypr" "$HOME/.config/kitty" "$HOME/.config/gtk-3.0" "$XDG_RUNTIME_DIR"
+    cp -r "$source_repo/assets" "$source_repo/bin" "$source_repo/config" \
+        "$source_repo/packages" "$source_repo/install.sh" "$source_repo/README.md" "$repo/"
+    rm -f "$repo/config/hypr/local.lua"
+    echo old-hypr >"$HOME/.config/hypr/hyprland.lua"
+    echo old-kitty >"$HOME/.config/kitty/kitty.conf"
+    echo old-gtk >"$HOME/.config/gtk-3.0/settings.ini"
+}
+
+setup() { timeout 120 bash "$repo/install.sh" --no-packages "$@" >"$case_dir/out.log" 2>&1; }
+originals_back() {
+    grep -qx old-hypr "$HOME/.config/hypr/hyprland.lua" &&
+        grep -qx old-kitty "$HOME/.config/kitty/kitty.conf" &&
+        grep -qx old-gtk "$HOME/.config/gtk-3.0/settings.ini" &&
+        [[ ! -L $HOME/.config/hypr && ! -L $HOME/.config/kitty && ! -L $HOME/.config/gtk-3.0/settings.ini ]]
+}
+snapshot() { (cd "$HOME" && find . -printf '%y %p %l\n' | sort); }
+backup_count() { find "$HOME/.local/state/fata-morgana/backups" -mindepth 1 -maxdepth 1 -type d | wc -l; }
+data=.local/share/fata-morgana
+
+for script in "$source_repo"/install.sh "$source_repo"/bin/*; do
+    case $(head -n 1 "$script") in
+        *bash*) check "синтаксис ${script##*/}" bash -n "$script" ;;
+        *) check "синтаксис ${script##*/}" sh -n "$script" ;;
+    esac
+done
+
+fresh basic
+printf 'ID=ubuntu\nID_LIKE=debian\n' >"$case_dir/foreign"
+check "чужая система отклоняется" refused env FATA_OS_RELEASE="$case_dir/foreign" bash "$repo/install.sh" --dry-run
+
+before=$(snapshot)
+setup --dry-run
+check "dry-run завершается успешно" test $? = 0
+check "dry-run ничего не меняет" test "$before" = "$(snapshot)"
+
+: >"$log"
+timeout 120 bash "$repo/install.sh" --optional >"$case_dir/out.log" 2>&1
+check "установка проходит" test $? = 0
+check "пакеты переданы pacman" grep -q 'sudo pacman -S --needed hyprland .*nvidia-prime' "$log"
+check "hypr стал относительной ссылкой" bash -c '[[ -L $HOME/.config/hypr && $(readlink "$HOME/.config/hypr") != /* ]]'
+check "нет битых ссылок" test -z "$(find "$HOME" -xtype l)"
+check "прежний файл в бэкапе" grep -rqx old-hypr "$HOME/.local/state/fata-morgana/backups"
+check "btop.conf и qt6ct.conf созданы" test -f "$HOME/.config/btop/btop.conf" -a -f "$HOME/.config/qt6ct/qt6ct.conf"
+for place in fetch lock menu power kitty; do
+    check "арт для $place читается" test -s "$HOME/$data/current/$place.jpg"
+done
+first=$(backup_count)
+sleep 1
+setup
+check "повторный запуск не плодит бэкапы" test "$first" = "$(backup_count)"
+
+art=$HOME/.local/bin/fata-art
+pool=$(find "$repo/assets/art/fata-morgana" -name '*.jpg' | wc -l)
+seen=$(for _ in $(seq 300); do "$art" pick; done | sort -u | wc -l)
+check "в ротации все арты ($pool)" test "$pool" = "$seen"
+
+wall=$HOME/.local/bin/fata-wallpaper
+"$wall" random
+first_wall=$(cat "$HOME/.local/state/fata-morgana/wallpaper")
+check "hyprpaper получает конфиг" grep -q "path = $first_wall" "$XDG_RUNTIME_DIR/fata-hyprpaper.conf"
+"$wall" next
+check "next меняет обои" test "$first_wall" != "$(cat "$HOME/.local/state/fata-morgana/wallpaper")"
+mv "$HOME/Pictures/Wallpapers/fata-morgana" "$case_dir/walls"
+: >"$log"
+check "без обоев скрипт завершается чисто" "$wall" random
+check "без обоев hyprpaper не стартует" refused grep -q '^hyprpaper' "$log"
+mv "$case_dir/walls" "$HOME/Pictures/Wallpapers/fata-morgana"
+
+"$HOME/.local/bin/fata-lock"
+check "fata-lock запускает hyprlock" grep -q '^hyprlock' "$log"
+check "фон блокировки выбран из обоев" test -s "$HOME/$data/current/lock-bg.jpg"
+mv "$HOME/Pictures/Wallpapers/fata-morgana" "$case_dir/walls"
+mkdir "$HOME/Pictures/Wallpapers/fata-morgana"
+cp "$repo/assets/art/fata-morgana/"*.jpg "$HOME/Pictures/Wallpapers/fata-morgana/"
+for image in "$HOME/Pictures/Wallpapers/fata-morgana/"*.jpg; do mv "$image" "${image%.jpg}.png"; done
+"$HOME/.local/bin/fata-lock"
+check "фон блокировки берет и png" test -s "$HOME/$data/current/lock-bg.jpg"
+rm -r "$HOME/Pictures/Wallpapers/fata-morgana"
+mv "$case_dir/walls" "$HOME/Pictures/Wallpapers/fata-morgana"
+"$HOME/.local/bin/fata-menu"
+check "fata-menu открывает rofi" grep -q '^rofi -show drun' "$log"
+
+"$HOME/.local/bin/fata-screenshot" screen
+"$HOME/.local/bin/fata-screenshot" screen
+check "два снимка подряд не затирают друг друга" test "$(find "$HOME/Pictures/Screenshots" -type f | wc -l)" = 2
+
+# Ответ меню выключения задается переменной, отсутствие юнита UWSM ее же.
+printf '#!/bin/sh\ncat >/dev/null\nprintf "%%s\\n" "$CHOICE"\n' >"$case_dir/rofi"
+printf '#!/bin/sh\necho "uwsm $*" >>"%s"\n' "$log" >"$case_dir/uwsm"
+printf '#!/bin/sh\necho "systemctl $*" >>"%s"\ncase "$*" in *is-active*) exit "${NO_UWSM:-0}" ;; esac\n' "$log" >"$case_dir/systemctl"
+chmod +x "$case_dir/rofi" "$case_dir/uwsm" "$case_dir/systemctl"
+power() { PATH=$case_dir:$PATH "$HOME/.local/bin/fata-power"; }
+: >"$log"
+CHOICE=Выйти power
+check "выход из сеанса UWSM идет через uwsm stop" grep -q '^uwsm stop' "$log"
+: >"$log"
+CHOICE=Выйти NO_UWSM=3 power
+check "выход без UWSM идет через Hyprland" grep -q '^hyprctl dispatch hl.dsp.exit()' "$log"
+rm "$case_dir/systemctl" "$case_dir/uwsm"
+
+osd=$HOME/.local/bin/fata-osd
+cat >"$case_dir/wpctl" <<EOF
+#!/bin/sh
+echo "wpctl \$*" >>"$log"
+[ "\$1" != get-volume ] || echo "\${VOLUME:-Volume: 0.45}"
+EOF
+cat >"$case_dir/brightnessctl" <<EOF
+#!/bin/sh
+echo "brightnessctl \$*" >>"$log"
+case "\$*" in *-m*) echo amdgpu_bl1,backlight,120,47%,255 ;; esac
+EOF
+chmod +x "$case_dir/wpctl" "$case_dir/brightnessctl"
+: >"$log"
+PATH=$case_dir:$PATH "$osd" volume up
+check "osd громкости меняет и показывает" grep -q 'wpctl set-volume -l 1 .* 5%+' "$log"
+check "osd громкости передает полосу" grep -q '^notify-send .*int:value:45 Громкость 45%' "$log"
+: >"$log"
+VOLUME='Volume: 0.30 [MUTED]' PATH=$case_dir:$PATH "$osd" volume mute
+check "osd сообщает о выключенном звуке" grep -q '^notify-send .*Звук выключен 30%' "$log"
+: >"$log"
+PATH=$case_dir:$PATH "$osd" brightness down
+check "osd яркости" grep -q '^notify-send .*int:value:47 Яркость 47%' "$log"
+check "osd без аргументов отклоняется" refused "$osd"
+
+printf '#!/bin/sh\ncat >"%s"\n' "$case_dir/keys.txt" >"$case_dir/rofi"
+chmod +x "$case_dir/rofi"
+PATH=$case_dir:$PATH "$HOME/.local/bin/fata-keys"
+check "шпаргалка берет таблицу из README" grep -q '^Super + Q  *терминал' "$case_dir/keys.txt"
+check "в шпаргалке нет других таблиц" refused grep -q 'Набор\|assets' "$case_dir/keys.txt"
+for bound in V "SHIFT + V" slash N "SHIFT + N"; do
+    check "сочетание Super + $bound объявлено" grep -qF "\" + $bound\"" "$repo/config/hypr/modules/keybinds.lua"
+done
+
+printf '\377\330\377\340\000\020JFIF\000\001\001\000\000\001\000\001\000\000\377\300\000\021\010\002\130\001\220\003\001\042\000\002\021\001\003\021\001\377\331' >"$case_dir/narrow.jpg"
+mv "$repo/assets/art/fata-morgana" "$case_dir/pool"
+mkdir "$repo/assets/art/fata-morgana"
+cp "$case_dir/narrow.jpg" "$repo/assets/art/fata-morgana/"
+"$art" sync
+check "арт 2:3 идет на блокировку" test -e "$HOME/$data/current/lock.jpg"
+check "арт 2:3 не идет в лаунчер" test ! -e "$HOME/$data/current/menu.jpg"
+check "арт 2:3 не идет в меню выключения" test ! -e "$HOME/$data/current/power.jpg"
+rm -r "$repo/assets/art/fata-morgana"
+mv "$case_dir/pool" "$repo/assets/art/fata-morgana"
+"$art" sync
+
+# Отмена в истории буфера не должна трогать буфер.
+printf '#!/bin/sh\nexit 1\n' >"$case_dir/rofi"
+chmod +x "$case_dir/rofi"
+: >"$log"
+PATH=$case_dir:$PATH "$HOME/.local/bin/fata-clipboard"
+check "отмена не очищает буфер" test $? = 0 -a -z "$(grep '^wl-copy' "$log")"
+printf '#!/bin/sh\nprintf "7\\tзапись\\n"\n' >"$case_dir/rofi"
+PATH=$case_dir:$PATH "$HOME/.local/bin/fata-clipboard"
+check "выбранная запись уходит в буфер" grep -q '^wl-copy' "$log"
+
+mv "$repo/assets/art/fata-morgana" "$case_dir/arts"
+mkdir "$repo/assets/art/fata-morgana"
+"$art" sync
+cp "$case_dir/arts"/*.jpg "$repo/assets/art/fata-morgana/"
+"$art" link kitty
+check "арт kitty появляется после добавления артов" grep -q '^window_logo_path ' "$HOME/.local/state/fata-morgana/kitty-art.conf"
+
+timeout 120 bash "$repo/install.sh" --restore >"$case_dir/out.log" 2>&1
+check "restore завершается успешно" test $? = 0
+check "restore возвращает прежние конфиги" originals_back
+check "ссылок на репозиторий не осталось" test -z "$(find "$HOME" -type l -lname '*repo/*' -not -path "*/$data/current/*")"
+check "созданный btop.conf убран" test ! -e "$HOME/.config/btop/btop.conf"
+
+fresh moved
+setup
+mv "$repo" "$case_dir/elsewhere"
+repo=$case_dir/elsewhere
+setup --restore
+check "restore после переноса репозитория" originals_back
+
+fresh moved-again
+setup
+mv "$repo" "$case_dir/elsewhere"
+repo=$case_dir/elsewhere
+sleep 1
+setup
+setup --restore
+check "restore после переноса и переустановки" originals_back
+
+fresh clone
+setup
+cp -r "$repo" "$case_dir/clone"
+repo=$case_dir/clone
+sleep 1
+setup
+setup --restore
+check "restore после установки из второго клона" originals_back
+
+fresh interrupted
+{ KILL_AFTER_MV=/.config/hypr setup; } 2>/dev/null
+unset KILL_AFTER_MV
+setup --restore
+check "restore после обрыва установки" grep -qx old-hypr "$HOME/.config/hypr/hyprland.lua"
+
+fresh settings
+gsettings set org.gnome.desktop.interface gtk-theme MyTheme
+gsettings set org.gnome.desktop.interface color-scheme prefer-dark
+setup
+setup
+setup --restore
+check "restore возвращает тему GTK" test "$(gsettings get org.gnome.desktop.interface gtk-theme)" = "'MyTheme'"
+check "restore возвращает схему цветов" test "$(gsettings get org.gnome.desktop.interface color-scheme)" = "'prefer-dark'"
+
+fresh inside
+mkdir -p "$HOME/.local"
+ln -s "$repo/bin" "$HOME/.local/bin"
+check "цель внутри репозитория отклоняется" refused setup
+check "файлы репозитория целы" test -f "$repo/bin/fata-art" -a ! -L "$repo/bin/fata-art"
+check "при отказе конфиги не тронуты" grep -qx old-hypr "$HOME/.config/hypr/hyprland.lua"
+
+fresh noparent
+setup
+rm -rf "$HOME/.config/gtk-3.0"
+setup --restore
+check "restore переживает удаленный каталог" originals_back
+
+fresh dangling
+mkdir -p "$HOME/.config/btop"
+ln -s /nonexistent/btop.conf "$HOME/.config/btop/btop.conf"
+setup
+check "битая ссылка btop.conf не срывает установку" test $? = 0
+check "установка дошла до конца" test -s "$HOME/$data/current/menu.jpg"
+
+fresh reinstall
+setup
+rm "$HOME/.config/gtk-3.0/settings.ini"
+echo later-gtk >"$HOME/.config/gtk-3.0/settings.ini"
+sleep 1
+setup
+setup --restore
+check "restore возвращает конфиг до первой установки" originals_back
+check "поздняя версия осталась в бэкапе" grep -rqx later-gtk "$HOME/.local/state/fata-morgana/backups"
+
+fresh preview
+setup
+before=$(snapshot)
+setup --restore --dry-run
+check "restore --dry-run ничего не меняет" test "$before" = "$(snapshot)"
+check "restore --dry-run показывает возврат" grep -q '+ mv ' "$case_dir/out.log"
+check "restore --dry-run не говорит о выполненном" refused grep -q 'возвращены' "$case_dir/out.log"
+
+fresh locked
+mkdir -p "$HOME/.local/state/fata-morgana"
+exec 8>"$HOME/.local/state/fata-morgana/install.lock"
+flock 8
+check "второй одновременный запуск отклоняется" refused setup
+exec 8>&-
+
+printf 'провалов: %s\n' "$fails"
+exit $((fails > 0))
