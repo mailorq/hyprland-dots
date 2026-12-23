@@ -462,6 +462,16 @@ fresh relative
 (cd "$case_dir" && XDG_CONFIG_HOME=rel setup)
 check "относительный XDG_CONFIG_HOME не используется" test -L "$HOME/.config/hypr" -a ! -e "$case_dir/rel"
 
+fresh foreign
+other=$HOME/.local/state/fata-morgana/backups/20250101T000000Z-1
+mkdir -p "$other"
+: >"$other/targets.tsv"
+check "чужой формат бэкапа не выдается за откат" refused setup --restore
+check "чужой бэкап не помечается" test ! -e "$other/restored"
+setup
+setup --restore
+check "рядом с чужим бэкапом откат работает" originals_back
+
 fresh locked
 mkdir -p "$HOME/.local/state/fata-morgana"
 exec 8>"$HOME/.local/state/fata-morgana/install.lock"
