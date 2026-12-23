@@ -118,11 +118,11 @@ record() {
     ((dry_run)) || printf '%s\t%s\t%s\n' "$1" "$2" "$3" >>"$backup_dir/manifest.tsv"
 }
 
-# Свои бэкапы, которые еще не откатывали целиком.
+# Свои бэкапы (имя начинается с номера), которые еще не откатывали целиком.
 pending_backups() {
     local dir
     while read -r dir; do
-        [[ -f $dir/manifest.tsv || -f $dir/gsettings.tsv ]] || continue
+        [[ ${dir##*/} == [0-9][0-9][0-9][0-9]-* ]] || continue
         [[ -e $dir/restored ]] || printf '%s\n' "$dir"
     done < <(find "$backups/" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort)
 }
@@ -349,7 +349,8 @@ restore() {
     local -A removed=()
     mapfile -t dirs < <(pending_backups)
     if ((!${#dirs[@]})); then
-        compgen -G "$backups/*/restored" >/dev/null || die "бэкапов нет в $backups"
+        local -a closed=("$backups"/*/restored)
+        [[ -e ${closed[0]} ]] || die "бэкапов нет в $backups"
         say "Откатывать нечего: прежние бэкапы уже возвращены."
         exit 0
     fi

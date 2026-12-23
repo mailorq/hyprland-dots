@@ -554,15 +554,24 @@ repo=$HOME/dotconfig/hypr
 check "репозиторий под ~/.config-ссылкой отклоняется" refused setup --dry-run
 check "restore не принимает каталог" refused setup --restore /tmp
 
+# Бэкапы прежних установщиков: имя по дате, свой формат манифеста.
 fresh foreign
-other=$HOME/.local/state/fata-morgana/backups/20250101T000000Z-1
-mkdir -p "$other"
-: >"$other/targets.tsv"
+other=$HOME/.local/state/fata-morgana/backups
+mkdir -p "$other/20250101T000000Z-1" "$other/20250101-000000-000000001"
+: >"$other/20250101T000000Z-1/targets.tsv"
+printf '%s\tfiles/kitty\n' "$HOME/.config/kitty" >"$other/20250101-000000-000000001/manifest.tsv"
 check "чужой формат бэкапа не выдается за откат" refused setup --restore
-check "чужой бэкап не помечается" test ! -e "$other/restored"
+check "чужие бэкапы не помечаются" test -z "$(find "$other" -name restored)"
 setup
 setup --restore
-check "рядом с чужим бэкапом откат работает" originals_back
+check "рядом с чужими бэкапами откат работает" originals_back
+
+# Скобки и пробелы в пути не должны читаться как шаблон.
+fresh 'path [1]'
+setup
+setup --restore
+check "откат в пути со скобками" originals_back
+check "повторный откат в пути со скобками не ошибка" setup --restore
 
 fresh locked
 mkdir -p "$HOME/.local/state/fata-morgana"
