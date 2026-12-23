@@ -5,7 +5,8 @@ set -euo pipefail
 repo=$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 config=${XDG_CONFIG_HOME:-$HOME/.config}
 data=$HOME/.local/share/fata-morgana
-backups=$HOME/.local/state/fata-morgana/backups
+state=$HOME/.local/state/fata-morgana
+backups=$state/backups
 
 dry_run=0
 with_packages=1
@@ -13,6 +14,7 @@ with_optional=0
 restore_mode=0
 restore_dir=
 backup_dir=
+skipped=0
 
 usage() {
     cat <<'EOF'
@@ -20,7 +22,7 @@ usage() {
   --dry-run        показать действия, ничего не меняя
   --no-packages    только конфиги, без установки пакетов
   --optional       поставить и необязательные пакеты
-  --restore [DIR]  вернуть прежние конфиги (без DIR из всех бэкапов)
+  --restore [DIR]  вернуть то, что было до установки (или только из бэкапа DIR)
 EOF
 }
 
@@ -42,7 +44,7 @@ check_system() {
     # shellcheck disable=SC1090
     family=$(. "$release" && printf '%s %s' "${ID:-}" "${ID_LIKE:-}")
     [[ " $family " == *" arch "* || " $family " == *" cachyos "* ]] ||
-        die "поддерживаются только CachyOS и Arch Linux (найдено: $family)"
+        die "поддерживаются CachyOS, Arch Linux и производные (найдено: $family)"
 }
 
 read_list() { sed -e 's/#.*//' -e '/^[[:space:]]*$/d' "$1"; }
@@ -62,73 +64,111 @@ install_packages() {
         die "пакеты не установлены: обновите систему (sudo pacman -Syu) и повторите"
 }
 
+# each_link <команда>: вызвать ее для каждой пары «файл репозитория, цель».
+each_link() {
+    local action=$1 name version script image
+    for name in hypr waybar rofi mako kitty fastfetch; do
+        "$action" "$repo/config/$name" "$config/$name"
+    done
+    "$action" "$repo/config/fish/fata-morgana.fish" "$config/fish/conf.d/fata-morgana.fish"
+    for version in gtk-3.0 gtk-4.0; do
+        "$action" "$repo/config/gtk/settings.ini" "$config/$version/settings.ini"
+        "$action" "$repo/config/gtk/gtk.css" "$config/$version/gtk.css"
+    done
+    "$action" "$repo/config/btop/fata-morgana.theme" "$config/btop/themes/fata-morgana.theme"
+    "$action" "$repo/config/qt6ct/fata-morgana.conf" "$config/qt6ct/colors/fata-morgana.conf"
+    for script in "$repo"/bin/*; do
+        "$action" "$script" "$HOME/.local/bin/${script##*/}"
+    done
+    "$action" "$repo/assets/art/fata-morgana" "$data/art"
+    for image in "$repo"/assets/wallpapers/fata-morgana/*.jpg; do
+        [[ -e $image ]] || continue
+        "$action" "$image" "$HOME/Pictures/Wallpapers/fata-morgana/${image##*/}"
+    done
+}
+
+# Если каталог цели ведет в репозиторий, ссылка заменила бы сам его файл.
+check_target() {
+    local parent
+    parent=$(realpath -m -- "$(dirname -- "$2")")
+    [[ $parent/ != "$repo"/* ]] ||
+        die "каталог $(dirname -- "$2") ведет внутрь репозитория, уберите эту ссылку"
+}
+
 new_backup() {
     [[ -z $backup_dir ]] || return 0
-    backup_dir=$backups/$(date +%Y%m%d-%H%M%S)-$$
+    backup_dir=$backups/$(date +%Y%m%d-%H%M%S-%N)
     run mkdir -p "$backup_dir"
 }
 
-# link <путь в репозитории> <цель>: прежняя цель уезжает в бэкап.
+# Строка манифеста: цель, текст ссылки или seed, копия в бэкапе.
+record() {
+    ((dry_run)) || printf '%s\t%s\t%s\n' "$1" "$2" "$3" >>"$backup_dir/manifest.tsv"
+}
+
+# Ссылка в этот репозиторий или поставленная прежним запуском из другой копии.
+ours() {
+    [[ -L $1 ]] || return 1
+    [[ $(readlink -f -- "$1") != "$repo"/* ]] || return 0
+    cat "$backups"/*/manifest.tsv 2>/dev/null |
+        target=$1 text=$(readlink -- "$1") awk -F '\t' '
+            $1 == ENVIRON["target"] && $2 == ENVIRON["text"] { found = 1 }
+            END { exit !found }'
+}
+
+# link <файл репозитория> <цель>: прежняя цель уезжает в бэкап.
 link() {
-    local source=$1 target=$2 saved=
+    local source=$1 target=$2 text saved=
     if [[ -L $target && $(readlink -f -- "$target") == "$(readlink -f -- "$source")" ]]; then
         return 0
     fi
+    text=$(realpath -m --relative-to="$(dirname -- "$target")" -- "$source")
     new_backup
-    if [[ -e $target || -L $target ]]; then
+    if ours "$target"; then
+        run rm -- "$target"
+    elif [[ -e $target || -L $target ]]; then
         saved=files/${target#/}
         run mkdir -p "$(dirname -- "$backup_dir/$saved")"
+    fi
+    # Сначала запись, потом перенос: после обрыва откат найдет файл.
+    record "$target" "$text" "$saved"
+    if [[ -n $saved ]]; then
         run mv -- "$target" "$backup_dir/$saved"
     fi
-    if ((!dry_run)); then
-        printf '%s\t%s\n' "$target" "$saved" >>"$backup_dir/manifest.tsv"
-    fi
     run mkdir -p "$(dirname -- "$target")"
-    run ln -s --relative -- "$source" "$target"
+    run ln -sT -- "$text" "$target"
 }
 
-link_all() {
-    local name version script image
-    for name in hypr waybar rofi mako kitty fastfetch; do
-        link "$repo/config/$name" "$config/$name"
-    done
-    link "$repo/config/fish/fata-morgana.fish" "$config/fish/conf.d/fata-morgana.fish"
-    for version in gtk-3.0 gtk-4.0; do
-        link "$repo/config/gtk/settings.ini" "$config/$version/settings.ini"
-        link "$repo/config/gtk/gtk.css" "$config/$version/gtk.css"
-    done
-    link "$repo/config/btop/fata-morgana.theme" "$config/btop/themes/fata-morgana.theme"
-    link "$repo/config/qt6ct/fata-morgana.conf" "$config/qt6ct/colors/fata-morgana.conf"
-
-    run chmod +x "$repo"/bin/*
-    for script in "$repo"/bin/*; do
-        link "$script" "$HOME/.local/bin/${script##*/}"
-    done
-
-    link "$repo/assets/art/fata-morgana" "$data/art"
-    for image in "$repo"/assets/wallpapers/fata-morgana/*.jpg; do
-        link "$image" "$HOME/Pictures/Wallpapers/fata-morgana/${image##*/}"
-    done
-}
-
-# seed <файл>: создать из stdin, только если файла еще нет.
+# seed <файл>: создать из stdin, только если на этом месте ничего нет.
 seed() {
-    if [[ -e $1 ]]; then
+    local target=$1 saved
+    if [[ -e $target || -L $target ]]; then
         cat >/dev/null
     elif ((dry_run)); then
         cat >/dev/null
-        say "  + создать $1"
+        say "  + создать $target"
     else
-        mkdir -p "$(dirname -- "$1")"
-        cat >"$1"
+        new_backup
+        saved=seeded/${target#/}
+        mkdir -p "$(dirname -- "$backup_dir/$saved")" "$(dirname -- "$target")"
+        cat >"$backup_dir/$saved"
+        record "$target" seed "$saved"
+        cp -- "$backup_dir/$saved" "$target"
     fi
+}
+
+warn_own_file() {
+    [[ ! -e $1 && ! -L $1 ]] || grep -qs fata-morgana "$1" ||
+        say "предупреждение: оставлен ваш $1, тема fata-morgana в нем не выбрана"
 }
 
 # Эти файлы программы переписывают сами, поэтому не ссылки.
 seed_files() {
+    warn_own_file "$config/btop/btop.conf"
     seed "$config/btop/btop.conf" <<'EOF'
 color_theme = "fata-morgana"
 EOF
+    warn_own_file "$config/qt6ct/qt6ct.conf"
     seed "$config/qt6ct/qt6ct.conf" <<EOF
 [Appearance]
 color_scheme_path=$config/qt6ct/colors/fata-morgana.conf
@@ -155,9 +195,15 @@ EOF
 
 apply_theme() {
     command -v gsettings >/dev/null || return 0
-    local key value
+    local key value old
     while read -r key value; do
-        run gsettings set org.gnome.desktop.interface "$key" "$value" ||
+        old=$(gsettings get org.gnome.desktop.interface "$key" </dev/null 2>/dev/null) || old=
+        [[ $old != "'$value'" ]] || continue
+        if [[ -n $old ]]; then
+            new_backup
+            ((dry_run)) || printf '%s\t%s\n' "$key" "$old" >>"$backup_dir/gsettings.tsv"
+        fi
+        run gsettings set org.gnome.desktop.interface "$key" "$value" </dev/null ||
             say "предупреждение: не удалось задать $key"
     done <<'EOF'
 gtk-theme adw-gtk3
@@ -171,6 +217,9 @@ check_result() {
     run systemctl --user enable pipewire.socket pipewire-pulse.socket wireplumber.service ||
         say "предупреждение: службы звука не включены"
 
+    command -v systemctl >/dev/null && ! systemctl --quiet is-enabled NetworkManager 2>/dev/null &&
+        say "предупреждение: NetworkManager не включен: sudo systemctl enable --now NetworkManager"
+
     if grep -qs 0x10de /sys/bus/pci/devices/*/vendor && ! command -v nvidia-smi >/dev/null; then
         say "предупреждение: драйвер NVIDIA не найден, выполните: sudo chwd -a"
     fi
@@ -181,35 +230,84 @@ check_result() {
     fi
 }
 
-restore_from() {
-    local dir=$1 target saved
+# Снять свои ссылки и созданные файлы, которые никто не менял.
+remove_ours() {
+    local dir=$1 target text saved
     [[ -f $dir/manifest.tsv ]] || return 0
-    while IFS=$'\t' read -r target saved; do
-        if [[ -L $target && $(readlink -f -- "$target") == "$repo"/* ]]; then
-            run rm -- "$target"
-        fi
-        [[ -n $saved ]] || continue
-        [[ -e $dir/$saved || -L $dir/$saved ]] || continue
-        if [[ -e $target || -L $target ]]; then
-            ((dry_run)) || say "пропуск, цель занята: $target (копия в $dir/$saved)"
+    while IFS=$'\t' read -r target text saved; do
+        if [[ $text == seed ]]; then
+            [[ -f $target && ! -L $target && $(<"$target") == "$(<"$dir/$saved")" ]] || continue
+        elif [[ ! -L $target ]]; then
+            continue
+        elif [[ $(readlink -- "$target") != "$text" && $(readlink -f -- "$target") != "$repo"/* ]]; then
             continue
         fi
-        run mv -- "$dir/$saved" "$target"
+        [[ -z ${removed[$target]:-} ]] || continue
+        removed[$target]=1
+        run rm -- "$target"
     done <"$dir/manifest.tsv"
 }
 
+return_originals() {
+    local dir=$1 target text saved
+    [[ -f $dir/manifest.tsv ]] || return 0
+    while IFS=$'\t' read -r target text saved; do
+        [[ $text != seed && -n $saved ]] || continue
+        [[ -e $dir/$saved || -L $dir/$saved ]] || continue
+        if [[ -n ${returned[$target]:-} ]]; then
+            say "более поздняя копия оставлена в бэкапе: $dir/$saved"
+            continue
+        fi
+        if [[ -z ${removed[$target]:-} ]] && [[ -e $target || -L $target ]]; then
+            say "пропуск, цель занята: $target (копия в $dir/$saved)"
+            skipped=1
+            continue
+        fi
+        returned[$target]=1
+        if ! { run mkdir -p "$(dirname -- "$target")" && run mv -- "$dir/$saved" "$target"; }; then
+            say "не удалось вернуть: $target (копия в $dir/$saved)"
+            skipped=1
+        fi
+    done <"$dir/manifest.tsv"
+}
+
+restore_settings() {
+    command -v gsettings >/dev/null || return 0
+    local dir key value
+    local -A seen=()
+    for dir in "$@"; do
+        [[ -f $dir/gsettings.tsv ]] || continue
+        while IFS=$'\t' read -r key value; do
+            [[ -z ${seen[$key]:-} ]] || continue
+            seen[$key]=1
+            if ! run gsettings set org.gnome.desktop.interface "$key" "$value" </dev/null; then
+                say "не удалось вернуть настройку $key"
+                skipped=1
+            fi
+        done <"$dir/gsettings.tsv"
+    done
+}
+
 restore() {
+    local dir
+    local -a dirs
+    local -A removed=() returned=()
     if [[ -n $restore_dir ]]; then
-        [[ -f $restore_dir/manifest.tsv ]] || die "это не бэкап: $restore_dir"
-        restore_from "$restore_dir"
-        return
+        [[ -f $restore_dir/manifest.tsv || -f $restore_dir/gsettings.tsv ]] ||
+            die "это не бэкап: $restore_dir"
+        dirs=("$restore_dir")
+    else
+        mapfile -t dirs < <(find "$backups" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort)
+        ((${#dirs[@]})) || die "бэкапов нет в $backups"
     fi
-    local dir found=0
-    while read -r dir; do
-        found=1
-        restore_from "$dir"
-    done < <(find "$backups" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort -r)
-    ((found)) || die "бэкапов нет в $backups"
+    for dir in "${dirs[@]}"; do
+        remove_ours "$dir"
+    done
+    # От старых к новым: возвращается то, что было до первой установки.
+    for dir in "${dirs[@]}"; do
+        return_originals "$dir"
+    done
+    restore_settings "${dirs[@]}"
 }
 
 while (($#)); do
@@ -238,21 +336,39 @@ done
 
 check_system
 
+if ((!dry_run)); then
+    mkdir -p "$state"
+    exec 9>"$state/install.lock"
+    flock -n 9 || die "установка уже выполняется"
+fi
+
 if ((restore_mode)); then
     restore
-    say "Прежние конфиги возвращены."
+    if ((dry_run)); then
+        say "Пробный прогон отката: ничего не изменено."
+    elif ((skipped)); then
+        die "откат неполный, смотрите строки выше"
+    else
+        say "Прежние конфиги возвращены."
+    fi
     exit 0
 fi
 
 if ((with_packages)); then
     install_packages
 fi
-link_all
+each_link check_target
+run chmod +x "$repo"/bin/*
+each_link link
 seed_files
 run "$repo/bin/fata-art" sync
 apply_theme
 check_result
 
+if ((dry_run)); then
+    say "Пробный прогон: ничего не изменено."
+    exit 0
+fi
 if [[ -n $backup_dir ]]; then
     say "Прежние файлы: $backup_dir"
 fi
