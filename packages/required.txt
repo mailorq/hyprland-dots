@@ -1,0 +1,43 @@
+# Композитор и сеанс
+hyprland
+hyprlock
+hypridle
+hyprpaper
+hyprpolkitagent
+xdg-desktop-portal-hyprland
+xdg-desktop-portal-gtk
+
+# Интерфейс
+waybar
+rofi
+mako
+kitty
+libnotify
+fastfetch
+btop
+file
+
+# Буфер, снимки, клавиши
+wl-clipboard
+cliphist
+grim
+slurp
+brightnessctl
+playerctl
+
+# Звук и сеть
+pipewire
+pipewire-pulse
+wireplumber
+pavucontrol
+networkmanager
+
+# Темы и шрифты
+qt5-wayland
+qt6-wayland
+qt6ct
+adw-gtk-theme
+papirus-icon-theme
+adwaita-cursors
+ttf-jetbrains-mono-nerd
+noto-fonts

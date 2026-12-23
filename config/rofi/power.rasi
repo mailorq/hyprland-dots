@@ -1,0 +1,27 @@
+@import "theme.rasi"
+
+/* Высоту арта rofi берет от окна, поэтому она задана здесь. */
+window {
+    width: 620px;
+    height: 424px;
+}
+
+art {
+    width: 292px;
+    background-image: url("~/.local/share/fata-morgana/current/power.jpg", height);
+}
+
+/* Пять строк по центру, поле ввода здесь не нужно. */
+panel {
+    children: [ "listview" ];
+    padding: 107px 18px;
+}
+
+listview {
+    lines: 5;
+    fixed-height: false;
+}
+
+element-icon {
+    enabled: false;
+}

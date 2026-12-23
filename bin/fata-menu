@@ -1,0 +1,3 @@
+#!/bin/sh
+"$HOME/.local/bin/fata-art" link menu || true
+exec rofi -show drun

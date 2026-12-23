@@ -1,7 +1,12 @@
 configuration {
     modi: "drun,run,window";
     show-icons: true;
+    icon-theme: "Papirus";
     terminal: "kitty";
+    drun-display-format: "{name}";
+    display-drun: "☾";
+    display-run: "❯";
+    display-window: "окна";
 }
 
-@theme "fata.rasi"
+@theme "theme.rasi"

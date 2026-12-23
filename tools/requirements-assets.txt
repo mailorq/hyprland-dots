@@ -1,3 +1,0 @@
-# Development-only dependency for tools/build_art_assets.py.
-# The generated theme-color adapters use only the Python standard library.
-Pillow>=12.0,<13.0

@@ -1,0 +1,15 @@
+#!/bin/sh
+# Шпаргалка клавиш. Источник один: таблица раздела "Клавиши" в README.
+set -eu
+
+repo=$(dirname -- "$(dirname -- "$(readlink -f -- "$0")")")
+
+awk -F '|' '
+    /^## / { inside = ($0 == "## Клавиши"); next }
+    inside && /^\| / && $2 !~ /Сочетание/ {
+        for (i = 2; i <= 3; i++) {
+            gsub(/`/, "", $i)
+            gsub(/^ +| +$/, "", $i)
+        }
+        printf "%-28s %s\n", $2, $3
+    }' "$repo/README.md" | rofi -dmenu -i -p клавиши -theme list >/dev/null || true
