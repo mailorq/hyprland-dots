@@ -1,0 +1,31 @@
+#!/bin/sh
+# fata-osd volume up|down|mute, fata-osd brightness up|down
+# Меняет значение и показывает его полосой в уведомлении.
+set -eu
+
+sink=@DEFAULT_AUDIO_SINK@
+
+case "${1:-} ${2:-}" in
+    'volume up') wpctl set-volume -l 1 "$sink" 5%+ ;;
+    'volume down') wpctl set-volume "$sink" 5%- ;;
+    'volume mute') wpctl set-mute "$sink" toggle ;;
+    'brightness up') brightnessctl -q -e4 -n2 set 5%+ ;;
+    'brightness down') brightnessctl -q -e4 -n2 set 5%- ;;
+    *) echo "использование: fata-osd volume up|down|mute | brightness up|down" >&2; exit 64 ;;
+esac
+
+if [ "$1" = volume ]; then
+    # wpctl печатает "Volume: 0.45 [MUTED]", дробная часть зависит от локали.
+    state=$(LC_ALL=C wpctl get-volume "$sink")
+    level=$(printf '%s\n' "$state" | LC_ALL=C awk '{ printf "%d", $2 * 100 + 0.5 }')
+    case $state in
+        *MUTED*) title='Звук выключен' ;;
+        *) title='Громкость' ;;
+    esac
+else
+    level=$(brightnessctl -e4 -m | cut -d , -f 4 | tr -d %)
+    title='Яркость'
+fi
+
+notify-send -t 1500 -h string:x-canonical-private-synchronous:fata-osd \
+    -h "int:value:$level" "$title" "$level%"
