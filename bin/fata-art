@@ -13,7 +13,8 @@ state=$HOME/.local/state/fata-morgana
 fits() {
     # file печатает размер JPEG как ", 736x514, components 3".
     size=$(file -b "$1" | sed -n 's/.*, \([0-9]*\)x\([0-9]*\), components.*/\1 \2/p')
-    [ -n "$size" ] || return 0
+    # Без размера форму не проверить: такой файл в рамку не берется.
+    [ -n "$size" ] || return 1
     width=${size% *} height=${size#* }
     [ "$width" -le "$height" ] || return 1
     [ "$2" != frame ] || [ $((width * 1000)) -ge $((height * 696)) ]

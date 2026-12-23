@@ -15,7 +15,8 @@ refused() { ! "$@"; }
 stubs=$work/stubs
 log=$work/calls.log
 mkdir -p "$stubs"
-for name in sudo pacman systemctl hyprpaper hyprlock rofi slurp wl-copy cliphist notify-send loginctl hyprctl pkill Hyprland; do
+real_paru=$(command -v paru || true)
+for name in sudo pacman paru systemctl hyprpaper hyprlock rofi slurp wl-copy cliphist notify-send loginctl hyprctl pkill Hyprland; do
     printf '#!/bin/sh\necho "%s $*" >>"%s"\n' "$name" "$log" >"$stubs/$name"
 done
 printf '#!/bin/sh\nexit 1\n' >"$stubs/pidof"
@@ -31,6 +32,8 @@ dir=$HOME/.gsettings-stub
 case $1 in
     get) cat "$dir/$3" 2>/dev/null || echo "''" ;;
     set)
+        # Без шины сеанса настоящий gsettings ничего не пишет и возвращает 0.
+        [ -z "${NO_DBUS:-}" ] || exit 0
         mkdir -p "$dir"
         case $4 in \'*) printf '%s\n' "$4" ;; *) printf "'%s'\n" "$4" ;; esac >"$dir/$3"
         ;;
@@ -73,7 +76,7 @@ originals_back() {
         grep -qx old-gtk "$HOME/.config/gtk-3.0/settings.ini" &&
         [[ ! -L $HOME/.config/hypr && ! -L $HOME/.config/kitty && ! -L $HOME/.config/gtk-3.0/settings.ini ]]
 }
-snapshot() { (cd "$HOME" && find . -printf '%y %p %l\n' | sort); }
+snapshot() { (cd "$HOME" && { find . -printf '%y %p %l\n' && find . -type f -exec md5sum {} +; } | sort); }
 backup_count() { find "$HOME/.local/state/fata-morgana/backups" -mindepth 1 -maxdepth 1 -type d | wc -l; }
 data=.local/share/fata-morgana
 
@@ -96,7 +99,15 @@ check "dry-run ничего не меняет" test "$before" = "$(snapshot)"
 : >"$log"
 timeout 120 bash "$repo/install.sh" --optional >"$case_dir/out.log" 2>&1
 check "установка проходит" test $? = 0
-check "пакеты переданы pacman" grep -q 'sudo pacman -S --needed hyprland .*nvidia-prime' "$log"
+check "пакеты идут через paru" grep -q '^paru -S --needed hyprland .*nvidia-prime' "$log"
+# Ветка pacman проверяется там, где настоящего paru нет.
+if [[ -z $real_paru ]]; then
+    mv "$stubs/paru" "$work/paru"
+    : >"$log"
+    timeout 120 bash "$repo/install.sh" --optional >"$case_dir/out.log" 2>&1
+    check "без paru пакеты идут через pacman" grep -q '^sudo pacman -S --needed hyprland .*nvidia-prime' "$log"
+    mv "$work/paru" "$stubs/paru"
+fi
 check "hypr стал относительной ссылкой" bash -c '[[ -L $HOME/.config/hypr && $(readlink "$HOME/.config/hypr") != /* ]]'
 check "нет битых ссылок" test -z "$(find "$HOME" -xtype l)"
 check "прежний файл в бэкапе" grep -rqx old-hypr "$HOME/.local/state/fata-morgana/backups"
@@ -120,6 +131,11 @@ first_wall=$(cat "$HOME/.local/state/fata-morgana/wallpaper")
 check "hyprpaper получает конфиг" grep -q "path = $first_wall" "$XDG_RUNTIME_DIR/fata-hyprpaper.conf"
 "$wall" next
 check "next меняет обои" test "$first_wall" != "$(cat "$HOME/.local/state/fata-morgana/wallpaper")"
+cp "$repo/assets/art/fata-morgana/"*008* "$HOME/Pictures/Wallpapers/fata-morgana/zz.jpg"
+seen=$(for _ in 1 2 3 4 5 6; do "$wall" next && cat "$HOME/.local/state/fata-morgana/wallpaper"; done)
+check "next идет по кругу" test "$(printf '%s\n' "$seen" | sed -n 1,3p)" = "$(printf '%s\n' "$seen" | sed -n 4,6p)"
+check "next обходит все обои" test "$(printf '%s\n' "$seen" | sort -u | wc -l)" = 3
+rm "$HOME/Pictures/Wallpapers/fata-morgana/zz.jpg"
 mv "$HOME/Pictures/Wallpapers/fata-morgana" "$case_dir/walls"
 : >"$log"
 check "без обоев скрипт завершается чисто" "$wall" random
@@ -156,7 +172,30 @@ check "выход из сеанса UWSM идет через uwsm stop" grep -q 
 : >"$log"
 CHOICE=Выйти NO_UWSM=3 power
 check "выход без UWSM идет через Hyprland" grep -q '^hyprctl dispatch hl.dsp.exit()' "$log"
+while read -r choice expected; do
+    : >"$log"
+    CHOICE=$choice power
+    check "пункт $choice вызывает $expected" grep -qx "$expected" "$log"
+done <<'EOF'
+Заблокировать loginctl lock-session
+Сон systemctl suspend
+Перезагрузить systemctl reboot
+Выключить systemctl poweroff
+EOF
 rm "$case_dir/systemctl" "$case_dir/uwsm"
+
+printf '#!/bin/sh\nexit 0\n' >"$case_dir/pidof"
+chmod +x "$case_dir/pidof"
+: >"$log"
+PATH=$case_dir:$PATH "$HOME/.local/bin/fata-lock"
+check "второй hyprlock не запускается" refused grep -q '^hyprlock' "$log"
+rm "$case_dir/pidof"
+mv "$HOME/.local/bin/fata-art" "$case_dir/fata-art"
+: >"$log"
+"$HOME/.local/bin/fata-lock" 2>/dev/null
+check "сбой артов не мешает заблокировать" grep -q '^hyprlock' "$log"
+mv "$case_dir/fata-art" "$HOME/.local/bin/fata-art"
+check "сон ждет блокировку" grep -qx '    inhibit_sleep = 3' "$repo/config/hypr/hypridle.conf"
 
 osd=$HOME/.local/bin/fata-osd
 cat >"$case_dir/wpctl" <<EOF
@@ -193,6 +232,10 @@ check "в шпаргалке нет других таблиц" refused grep -q '
 for bound in V "SHIFT + V" slash N "SHIFT + N"; do
     check "сочетание Super + $bound объявлено" grep -qF "\" + $bound\"" "$repo/config/hypr/modules/keybinds.lua"
 done
+for action in 'fata-osd volume up' 'fata-osd volume down' 'fata-osd volume mute' \
+    'fata-osd brightness up' 'fata-osd brightness down' fata-power fata-clipboard fata-keys; do
+    check "клавиша для $action объявлена" grep -qF "$action" "$repo/config/hypr/modules/keybinds.lua"
+done
 
 printf '\377\330\377\340\000\020JFIF\000\001\001\000\000\001\000\001\000\000\377\300\000\021\010\002\130\001\220\003\001\042\000\002\021\001\003\021\001\377\331' >"$case_dir/narrow.jpg"
 mv "$repo/assets/art/fata-morgana" "$case_dir/pool"
@@ -202,6 +245,13 @@ cp "$case_dir/narrow.jpg" "$repo/assets/art/fata-morgana/"
 check "арт 2:3 идет на блокировку" test -e "$HOME/$data/current/lock.jpg"
 check "арт 2:3 не идет в лаунчер" test ! -e "$HOME/$data/current/menu.jpg"
 check "арт 2:3 не идет в меню выключения" test ! -e "$HOME/$data/current/power.jpg"
+printf '\377\330\377\340\000\020JFIF\000\001\001\000\000\001\000\001\000\000\377\300\000\021\010\001\220\002\130\003\001\042\000\002\021\001\003\021\001\377\331' >"$repo/assets/art/fata-morgana/narrow.jpg"
+"$art" sync
+check "широкий арт не идет на блокировку" test ! -e "$HOME/$data/current/lock.jpg"
+check "широкий арт идет в fastfetch" test -e "$HOME/$data/current/fetch.jpg"
+: >"$repo/assets/art/fata-morgana/narrow.jpg"
+"$art" sync
+check "поврежденный арт не идет на блокировку" test ! -e "$HOME/$data/current/lock.jpg"
 rm -r "$repo/assets/art/fata-morgana"
 mv "$case_dir/pool" "$repo/assets/art/fata-morgana"
 "$art" sync
@@ -245,6 +295,8 @@ mv "$repo" "$case_dir/elsewhere"
 repo=$case_dir/elsewhere
 sleep 1
 setup
+check "свои старые ссылки не попали в бэкап" \
+    test -z "$(find "$HOME/.local/state/fata-morgana/backups" -type l)"
 setup --restore
 check "restore после переноса и переустановки" originals_back
 
@@ -259,7 +311,9 @@ check "restore после установки из второго клона" ori
 
 fresh interrupted
 { KILL_AFTER_MV=/.config/hypr setup; } 2>/dev/null
+status=$?
 unset KILL_AFTER_MV
+check "обрыв действительно случился" test "$status" = 137
 setup --restore
 check "restore после обрыва установки" grep -qx old-hypr "$HOME/.config/hypr/hyprland.lua"
 
@@ -309,6 +363,104 @@ setup --restore --dry-run
 check "restore --dry-run ничего не меняет" test "$before" = "$(snapshot)"
 check "restore --dry-run показывает возврат" grep -q '+ mv ' "$case_dir/out.log"
 check "restore --dry-run не говорит о выполненном" refused grep -q 'возвращены' "$case_dir/out.log"
+
+fresh pkgfail
+printf '#!/bin/sh\nexit 1\n' >"$case_dir/paru"
+chmod +x "$case_dir/paru"
+check "сбой пакетов останавливает установку" \
+    refused env PATH="$case_dir:$PATH" timeout 120 bash "$repo/install.sh"
+check "после сбоя пакетов конфиги не тронуты" originals_back
+
+fresh edited
+setup
+echo mine >"$HOME/.config/btop/btop.conf"
+setup --restore
+check "измененный btop.conf остается" grep -qx mine "$HOME/.config/btop/btop.conf"
+
+# Занятая цель: откат неполный, повтор после освобождения доводит его до конца.
+fresh occupied
+setup
+rm "$HOME/.config/kitty"
+mkdir "$HOME/.config/kitty"
+echo new-kitty >"$HOME/.config/kitty/kitty.conf"
+check "занятая цель дает ненулевой код" refused setup --restore
+check "файл в занятой цели цел" grep -qx new-kitty "$HOME/.config/kitty/kitty.conf"
+rm -r "$HOME/.config/kitty"
+setup --restore
+check "повторный откат возвращает пропущенное" originals_back
+
+fresh cycle
+gsettings set org.gnome.desktop.interface gtk-theme First
+setup
+rm "$HOME/.config/kitty"
+mkdir "$HOME/.config/kitty"
+echo mid-kitty >"$HOME/.config/kitty/kitty.conf"
+setup
+setup --restore
+check "первый цикл возвращает первое" originals_back
+check "повторный откат без новой установки не ошибка" setup --restore
+echo second-kitty >"$HOME/.config/kitty/kitty.conf"
+gsettings set org.gnome.desktop.interface gtk-theme Second
+setup
+setup --restore
+check "второй цикл возвращает свои файлы" grep -qx second-kitty "$HOME/.config/kitty/kitty.conf"
+check "второй цикл возвращает свою тему" test "$(gsettings get org.gnome.desktop.interface gtk-theme)" = "'Second'"
+check "копии первого цикла не удалены" grep -rqx mid-kitty "$HOME/.local/state/fata-morgana/backups"
+
+fresh explicit
+gsettings set org.gnome.desktop.interface gtk-theme First
+setup
+setup --restore "$(find "$HOME/.local/state/fata-morgana/backups" -mindepth 1 -maxdepth 1 -type d)"
+check "откат по каталогу проходит" test $? = 0
+gsettings set org.gnome.desktop.interface gtk-theme Second
+setup
+setup --restore
+check "после отката по каталогу новый цикл возвращает свою тему" \
+    test "$(gsettings get org.gnome.desktop.interface gtk-theme)" = "'Second'"
+
+fresh settings-twice
+gsettings set org.gnome.desktop.interface gtk-theme First
+setup
+gsettings set org.gnome.desktop.interface gtk-theme Middle
+sleep 1
+setup
+setup --restore
+check "из двух прежних тем возвращается первая" test "$(gsettings get org.gnome.desktop.interface gtk-theme)" = "'First'"
+
+fresh nodbus
+gsettings set org.gnome.desktop.interface gtk-theme Mine
+NO_DBUS=1 setup
+check "без шины установка предупреждает о теме" grep -q 'не удалось задать gtk-theme' "$case_dir/out.log"
+setup
+check "без шины откат не говорит об успехе" refused env NO_DBUS=1 timeout 120 bash "$repo/install.sh" --no-packages --restore
+setup --restore
+check "с шиной тема возвращается" test "$(gsettings get org.gnome.desktop.interface gtk-theme)" = "'Mine'"
+
+fresh timezone
+TZ=UTC-5 setup
+rm "$HOME/.config/kitty"
+mkdir "$HOME/.config/kitty"
+echo mid-kitty >"$HOME/.config/kitty/kitty.conf"
+TZ=UTC setup
+TZ=UTC setup --restore
+check "смена часового пояса не меняет порядок бэкапов" originals_back
+
+# Репозиторий внутри каталога, который установщик заменяет.
+for place in hypr kitty/dots; do
+    fresh "self-${place%/*}"
+    rm -rf "$HOME/.config/${place:?}"
+    mv "$repo" "$HOME/.config/$place"
+    repo=$HOME/.config/$place
+    check "репозиторий в ~/.config/$place: dry-run отказывает" refused setup --dry-run
+    # Без отказа установщик зациклится на ссылке в себя, поэтому предел памяти.
+    (ulimit -v 500000 && timeout 20 bash "$repo/install.sh" --no-packages) >"$case_dir/out.log" 2>&1
+    check "репозиторий в ~/.config/$place остается на месте" \
+        test -f "$repo/install.sh" -a ! -L "$repo" -a ! -L "$HOME/.config/${place%/*}"
+done
+
+fresh relative
+(cd "$case_dir" && XDG_CONFIG_HOME=rel setup)
+check "относительный XDG_CONFIG_HOME не используется" test -L "$HOME/.config/hypr" -a ! -e "$case_dir/rel"
 
 fresh locked
 mkdir -p "$HOME/.local/state/fata-morgana"

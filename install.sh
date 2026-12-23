@@ -3,7 +3,9 @@
 set -euo pipefail
 
 repo=$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-config=${XDG_CONFIG_HOME:-$HOME/.config}
+config=${XDG_CONFIG_HOME:-}
+# Относительный путь по спецификации XDG не учитывается.
+[[ $config == /* ]] || config=$HOME/.config
 data=$HOME/.local/share/fata-morgana
 state=$HOME/.local/state/fata-morgana
 backups=$state/backups
@@ -87,17 +89,21 @@ each_link() {
     done
 }
 
-# Если каталог цели ведет в репозиторий, ссылка заменила бы сам его файл.
+# Каталог цели не должен вести в репозиторий, а заменяемая цель содержать его:
+# ссылка подменила бы файл репозитория или замкнулась на себя.
 check_target() {
     local parent
     parent=$(realpath -m -- "$(dirname -- "$2")")
     [[ $parent/ != "$repo"/* ]] ||
         die "каталог $(dirname -- "$2") ведет внутрь репозитория, уберите эту ссылку"
+    [[ -L $2 || $repo/ != "$parent/${2##*/}"/* ]] ||
+        die "репозиторий лежит в $2, который будет заменен: перенесите его, например в $HOME/hyprland-dots"
 }
 
 new_backup() {
     [[ -z $backup_dir ]] || return 0
-    backup_dir=$backups/$(date +%Y%m%d-%H%M%S-%N)
+    # Имя по UTC: откат идет в порядке имен.
+    backup_dir=$backups/$(date -u +%Y%m%d-%H%M%S-%N)
     run mkdir -p "$backup_dir"
 }
 
@@ -106,11 +112,22 @@ record() {
     ((dry_run)) || printf '%s\t%s\t%s\n' "$1" "$2" "$3" >>"$backup_dir/manifest.tsv"
 }
 
+# Бэкапы, которые еще не откатывали целиком.
+pending_backups() {
+    local dir
+    while read -r dir; do
+        [[ -e $dir/restored ]] || printf '%s\n' "$dir"
+    done < <(find "$backups" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort)
+}
+
 # Ссылка в этот репозиторий или поставленная прежним запуском из другой копии.
 ours() {
     [[ -L $1 ]] || return 1
     [[ $(readlink -f -- "$1") != "$repo"/* ]] || return 0
-    cat "$backups"/*/manifest.tsv 2>/dev/null |
+    local dir
+    while read -r dir; do
+        cat "$dir/manifest.tsv" 2>/dev/null || true
+    done < <(pending_backups) |
         target=$1 text=$(readlink -- "$1") awk -F '\t' '
             $1 == ENVIRON["target"] && $2 == ENVIRON["text"] { found = 1 }
             END { exit !found }'
@@ -193,6 +210,12 @@ EOF
     done
 }
 
+# gsettings без шины сеанса ничего не пишет, но возвращает 0: проверяем чтением.
+set_setting() {
+    gsettings set org.gnome.desktop.interface "$1" "$2" </dev/null 2>/dev/null &&
+        [[ $(gsettings get org.gnome.desktop.interface "$1" </dev/null 2>/dev/null) == "$2" ]]
+}
+
 apply_theme() {
     command -v gsettings >/dev/null || return 0
     local key value old
@@ -203,8 +226,11 @@ apply_theme() {
             new_backup
             ((dry_run)) || printf '%s\t%s\n' "$key" "$old" >>"$backup_dir/gsettings.tsv"
         fi
-        run gsettings set org.gnome.desktop.interface "$key" "$value" </dev/null ||
+        if ((dry_run)); then
+            say "  + gsettings set org.gnome.desktop.interface $key $value"
+        elif ! set_setting "$key" "'$value'"; then
             say "предупреждение: не удалось задать $key"
+        fi
     done <<'EOF'
 gtk-theme adw-gtk3
 icon-theme Papirus
@@ -258,15 +284,14 @@ return_originals() {
             say "более поздняя копия оставлена в бэкапе: $dir/$saved"
             continue
         fi
+        # И при неудаче: более поздние копии остаются в бэкапе.
+        returned[$target]=1
         if [[ -z ${removed[$target]:-} ]] && [[ -e $target || -L $target ]]; then
             say "пропуск, цель занята: $target (копия в $dir/$saved)"
-            skipped=1
-            continue
-        fi
-        returned[$target]=1
-        if ! { run mkdir -p "$(dirname -- "$target")" && run mv -- "$dir/$saved" "$target"; }; then
+            failed[$dir]=1
+        elif ! { run mkdir -p "$(dirname -- "$target")" && run mv -- "$dir/$saved" "$target"; }; then
             say "не удалось вернуть: $target (копия в $dir/$saved)"
-            skipped=1
+            failed[$dir]=1
         fi
     done <"$dir/manifest.tsv"
 }
@@ -280,9 +305,11 @@ restore_settings() {
         while IFS=$'\t' read -r key value; do
             [[ -z ${seen[$key]:-} ]] || continue
             seen[$key]=1
-            if ! run gsettings set org.gnome.desktop.interface "$key" "$value" </dev/null; then
+            if ((dry_run)); then
+                say "  + gsettings set org.gnome.desktop.interface $key $value"
+            elif ! set_setting "$key" "$value"; then
                 say "не удалось вернуть настройку $key"
-                skipped=1
+                failed[$dir]=1
             fi
         done <"$dir/gsettings.tsv"
     done
@@ -291,14 +318,19 @@ restore_settings() {
 restore() {
     local dir
     local -a dirs
-    local -A removed=() returned=()
+    local -A removed=() returned=() failed=()
     if [[ -n $restore_dir ]]; then
         [[ -f $restore_dir/manifest.tsv || -f $restore_dir/gsettings.tsv ]] ||
             die "это не бэкап: $restore_dir"
         dirs=("$restore_dir")
     else
-        mapfile -t dirs < <(find "$backups" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort)
-        ((${#dirs[@]})) || die "бэкапов нет в $backups"
+        mapfile -t dirs < <(pending_backups)
+        if ((!${#dirs[@]})); then
+            [[ -n $(find "$backups" -mindepth 1 -maxdepth 1 -type d 2>/dev/null) ]] ||
+                die "бэкапов нет в $backups"
+            say "откатывать нечего: прежние бэкапы уже возвращены"
+            return 0
+        fi
     fi
     for dir in "${dirs[@]}"; do
         remove_ours "$dir"
@@ -308,6 +340,14 @@ restore() {
         return_originals "$dir"
     done
     restore_settings "${dirs[@]}"
+    # Возвращенный целиком бэкап следующий откат не берет, копии в нем остаются.
+    for dir in "${dirs[@]}"; do
+        if [[ -n ${failed[$dir]:-} ]]; then
+            skipped=1
+        elif ((!dry_run)); then
+            : >"$dir/restored"
+        fi
+    done
 }
 
 while (($#)); do
