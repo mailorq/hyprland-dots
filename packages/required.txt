@@ -29,6 +29,7 @@ playerctl
 pipewire
 pipewire-pulse
 wireplumber
+pavucontrol
 networkmanager
 
 # Темы и шрифты

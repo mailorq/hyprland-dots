@@ -8,21 +8,38 @@ set -eu
 data=$HOME/.local/share/fata-morgana
 state=$HOME/.local/state/fata-morgana
 
-# file печатает размер JPEG как ", 736x514, components 3".
-wide() {
+# fits <арт> tall|frame: tall это не шире квадрата, frame еще и не уже 0.696
+# (рамка rofi такую картинку повторила бы полосой).
+fits() {
+    # file печатает размер JPEG как ", 736x514, components 3".
     size=$(file -b "$1" | sed -n 's/.*, \([0-9]*\)x\([0-9]*\), components.*/\1 \2/p')
-    [ -n "$size" ] && [ "${size% *}" -gt "${size#* }" ]
+    [ -n "$size" ] || return 0
+    width=${size% *} height=${size#* }
+    [ "$width" -le "$height" ] || return 1
+    [ "$2" != frame ] || [ $((width * 1000)) -ge $((height * 696)) ]
 }
 
-# pick [tall]: tall пропускает широкие картинки.
+# pick [tall|frame]
 pick() {
     choice=$(for art in "$data"/art/*.jpg; do
         [ -f "$art" ] || continue
-        [ "${1:-}" = tall ] && wide "$art" && continue
+        [ -z "${1:-}" ] || fits "$art" "$1" || continue
         printf '%s\n' "$art"
     done | shuf -n 1)
     [ -n "$choice" ] || return 1
     printf '%s\n' "$choice"
+}
+
+# kitty не умеет пропускать пустой фон, поэтому строки пишутся только при арте.
+kitty_conf() {
+    mkdir -p "$state"
+    : > "$state/kitty-art.conf"
+    [ -e "$data/current/kitty.jpg" ] || return 0
+    printf '%s\n' \
+        "window_logo_path $data/current/kitty.jpg" \
+        'window_logo_position bottom-right' \
+        'window_logo_scale 50' \
+        'window_logo_alpha 0.22' > "$state/kitty-art.conf"
 }
 
 # Пути в hyprlock, rofi и kitty постоянны, меняется только ссылка.
@@ -30,33 +47,26 @@ relink() {
     mkdir -p "$data/current"
     shape=
     case $1 in
-        # Здесь рамка под арт вертикальная.
-        lock | menu | power) shape=tall ;;
+        lock) shape=tall ;;
+        menu | power) shape=frame ;;
     esac
     if choice=$(pick "$shape"); then
         ln -sfn "$choice" "$data/current/$1.jpg"
     else
         rm -f "$data/current/$1.jpg"
     fi
-}
-
-sync() {
-    for place in fetch lock menu power kitty; do
-        relink "$place"
-    done
-    mkdir -p "$state"
-    : > "$state/kitty-art.conf"
-    if [ -e "$data/current/kitty.jpg" ]; then
-        printf '%s\n' \
-            "background_image $data/current/kitty.jpg" \
-            'background_image_layout cscaled' \
-            'background_tint 0.90' > "$state/kitty-art.conf"
+    if [ "$1" = kitty ]; then
+        kitty_conf
     fi
 }
 
 case ${1:-} in
     pick) pick ;;
     link) relink "${2:?место}" ;;
-    sync) sync ;;
+    sync)
+        for place in fetch lock menu power kitty; do
+            relink "$place"
+        done
+        ;;
     *) echo "использование: fata-art pick | link <место> | sync" >&2; exit 64 ;;
 esac

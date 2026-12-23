@@ -5,6 +5,7 @@ hl.on("hyprland.start", function()
         "waybar",
         "mako",
         "hypridle",
+        "~/.local/bin/fata-art sync",
         "~/.local/bin/fata-wallpaper random",
         "wl-paste --type text --watch cliphist store",
         "wl-paste --type image --watch cliphist store",

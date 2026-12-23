@@ -7,7 +7,13 @@ choice=$(printf '%s\n' Заблокировать Сон Выйти Переза
 case $choice in
     Заблокировать) exec loginctl lock-session ;;
     Сон) exec systemctl suspend ;;
-    Выйти) exec hyprctl dispatch 'hl.dsp.exit()' ;;
+    Выйти)
+        # Под UWSM dispatcher exit оставил бы юниты сеанса работать.
+        if systemctl --user --quiet is-active 'wayland-wm@*.service'; then
+            exec uwsm stop
+        fi
+        exec hyprctl dispatch 'hl.dsp.exit()'
+        ;;
     Перезагрузить) exec systemctl reboot ;;
     Выключить) exec systemctl poweroff ;;
 esac

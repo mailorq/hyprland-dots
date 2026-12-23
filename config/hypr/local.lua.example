@@ -1,12 +1,9 @@
 -- Скопируйте в local.lua и подставьте имена из: hyprctl monitors all
 -- Файл подключается последним, поэтому перекрывает общие настройки.
+-- Если local.lua уже создан install.sh, добавьте строки в него и оставьте
+-- панели ноутбука ее масштаб.
 
 -- Расположение экранов: 27" по центру, 23" справа, ноутбук снизу.
 hl.monitor({ output = "DP-1", mode = "2560x1440@144", position = "0x0", scale = 1 })
 hl.monitor({ output = "HDMI-A-1", mode = "1920x1080@60", position = "2560x180", scale = 1 })
 hl.monitor({ output = "eDP-1", mode = "highrr", position = "480x1440", scale = 1.6 })
-
--- Только если внешний экран на порту NVIDIA тормозит или не включается:
--- порядок карт, первая рисует рабочий стол. Пути берутся из /dev/dri/by-path,
--- им нужны udev-ссылки без двоеточий.
--- hl.env("AQ_DRM_DEVICES", "/dev/dri/amd-igpu:/dev/dri/nvidia-dgpu")
