@@ -1,6 +1,6 @@
 * {
     ink:      #181a1d;
-    graphite: #2c3036;
+    navy:     #0c152e;
     slate:    #98a0aa;
     fog:      #e4e7eb;
     wine:     #6e2f36;
@@ -11,11 +11,12 @@
 }
 
 window {
-    width: 860px;
-    background-color: #98a0aae6;
-    border: 2px;
-    border-color: #e4e7eb80;
-    border-radius: 12px;
+    width: 864px;
+    background-color: transparent;
+    background-image: linear-gradient(135deg, #98a0aae6, #7f89a0e6);
+    border: 1px;
+    border-color: #e4e7eb59;
+    border-radius: 20px;
 }
 
 mainbox {
@@ -25,10 +26,10 @@ mainbox {
 
 art {
     expand: false;
-    width: 334px;
+    width: 336px;
     height: 480px;
-    border-radius: 10px 0px 0px 10px;
-    background-color: @ink;
+    border-radius: 19px 0px 0px 19px;
+    background-color: @navy;
     background-image: url("~/.local/share/fata-morgana/current/menu.jpg", height);
 }
 
@@ -36,15 +37,15 @@ panel {
     orientation: vertical;
     children: [ "inputbar", "listview" ];
     spacing: 12px;
-    padding: 18px;
+    padding: 16px;
 }
 
 inputbar {
     children: [ "prompt", "entry" ];
-    spacing: 10px;
-    padding: 10px 12px;
-    border-radius: 8px;
-    background-color: @ink;
+    spacing: 8px;
+    padding: 11px 12px;
+    border-radius: 12px;
+    background-image: linear-gradient(to right, #0c152ef2, #181a1df2);
     text-color: @fog;
 }
 
@@ -54,7 +55,7 @@ entry {
 }
 
 entry {
-    placeholder: "поиск";
+    placeholder: "Search";
     placeholder-color: @slate;
 }
 
@@ -66,13 +67,13 @@ listview {
 }
 
 element {
-    padding: 8px 10px;
-    spacing: 10px;
-    border-radius: 8px;
+    padding: 8px 12px;
+    spacing: 12px;
+    border-radius: 12px;
 }
 
 element selected {
-    background-color: @graphite;
+    background-color: #0c152ee6;
     text-color: @fog;
 }
 

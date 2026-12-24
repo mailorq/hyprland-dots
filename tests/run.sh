@@ -16,6 +16,7 @@ stubs=$work/stubs
 log=$work/calls.log
 mkdir -p "$stubs"
 real_paru=$(command -v paru || true)
+real_rofi=$(command -v rofi || true)
 for name in sudo pacman paru systemctl hyprpaper hyprlock rofi slurp wl-copy cliphist notify-send loginctl hyprctl pkill Hyprland; do
     printf '#!/bin/sh\necho "%s $*" >>"%s"\n' "$name" "$log" >"$stubs/$name"
 done
@@ -90,6 +91,17 @@ for script in "$source_repo"/install.sh "$source_repo"/bin/*; do
     esac
 done
 
+# Все, что видно пользователю, на английском; комментарии не в счет.
+check "в интерфейсе нет кириллицы" bash -c '! grep -rhvE "^[[:space:]]*(#|--|/\*)" "$0/bin" "$0/config" "$0/install.sh" | LC_ALL=C grep -q $'\''[\xd0\xd1]'\''' "$source_repo"
+
+# Ошибка в теме молча ломает лаунчер и меню, а заглушка rofi ее не видит.
+if [[ -n $real_rofi ]]; then
+    for theme in config theme list power; do
+        check "rofi разбирает тему $theme" env HOME="$work" XDG_CONFIG_HOME="$source_repo/config" \
+            bash -c 'cd "$1" && "$0" -rasi-validate "$2.rasi"' "$real_rofi" "$source_repo/config/rofi" "$theme"
+    done
+fi
+
 fresh basic
 printf 'ID=ubuntu\nID_LIKE=debian\n' >"$case_dir/foreign"
 check "чужая система отклоняется" refused env FATA_OS_RELEASE="$case_dir/foreign" bash "$repo/install.sh" --dry-run
@@ -115,7 +127,7 @@ check "hypr стал относительной ссылкой" bash -c '[[ -L $
 check "нет битых ссылок" test -z "$(find "$HOME" -xtype l)"
 check "прежний файл в бэкапе" grep -rqx old-hypr "$HOME/.local/state/fata-morgana/backups"
 check "btop.conf и qt6ct.conf созданы" test -f "$HOME/.config/btop/btop.conf" -a -f "$HOME/.config/qt6ct/qt6ct.conf"
-for place in fetch lock menu power kitty; do
+for place in fetch lock menu power; do
     check "арт для $place читается" test -s "$HOME/$data/current/$place.jpg"
 done
 first=$(backup_count)
@@ -135,9 +147,10 @@ check "hyprpaper получает конфиг" grep -q "path = $first_wall" "$X
 "$wall" next
 check "next меняет обои" test "$first_wall" != "$(cat "$HOME/.local/state/fata-morgana/wallpaper")"
 cp "$repo/assets/art/fata-morgana/"*008* "$HOME/Pictures/Wallpapers/fata-morgana/zz.jpg"
-seen=$(for _ in 1 2 3 4 5 6; do "$wall" next && cat "$HOME/.local/state/fata-morgana/wallpaper"; done)
-check "next идет по кругу" test "$(printf '%s\n' "$seen" | sed -n 1,3p)" = "$(printf '%s\n' "$seen" | sed -n 4,6p)"
-check "next обходит все обои" test "$(printf '%s\n' "$seen" | sort -u | wc -l)" = 3
+walls=$(find "$HOME/Pictures/Wallpapers/fata-morgana/" -name '*.jpg' | wc -l)
+seen=$(for _ in $(seq $((walls * 2))); do "$wall" next && cat "$HOME/.local/state/fata-morgana/wallpaper"; done)
+check "next идет по кругу" test "$(printf '%s\n' "$seen" | sed -n "1,${walls}p")" = "$(printf '%s\n' "$seen" | sed -n "$((walls + 1)),$((walls * 2))p")"
+check "next обходит все обои" test "$(printf '%s\n' "$seen" | sort -u | wc -l)" = "$walls"
 rm "$HOME/Pictures/Wallpapers/fata-morgana/zz.jpg"
 mv "$HOME/Pictures/Wallpapers/fata-morgana" "$case_dir/walls"
 : >"$log"
@@ -170,20 +183,20 @@ printf '#!/bin/sh\necho "systemctl $*" >>"%s"\ncase "$*" in *is-active*) exit "$
 chmod +x "$case_dir/rofi" "$case_dir/uwsm" "$case_dir/systemctl"
 power() { PATH=$case_dir:$PATH "$HOME/.local/bin/fata-power"; }
 : >"$log"
-CHOICE=Выйти power
+CHOICE='Log out' power
 check "выход из сеанса UWSM идет через uwsm stop" grep -q '^uwsm stop' "$log"
 : >"$log"
-CHOICE=Выйти NO_UWSM=3 power
+CHOICE='Log out' NO_UWSM=3 power
 check "выход без UWSM идет через Hyprland" grep -q '^hyprctl dispatch hl.dsp.exit()' "$log"
-while read -r choice expected; do
+while IFS='|' read -r choice expected; do
     : >"$log"
     CHOICE=$choice power
     check "пункт $choice вызывает $expected" grep -qx "$expected" "$log"
 done <<'EOF'
-Заблокировать loginctl lock-session
-Сон systemctl suspend
-Перезагрузить systemctl reboot
-Выключить systemctl poweroff
+Lock|loginctl lock-session
+Sleep|systemctl suspend
+Restart|systemctl reboot
+Shut down|systemctl poweroff
 EOF
 rm "$case_dir/systemctl" "$case_dir/uwsm"
 
@@ -215,13 +228,14 @@ chmod +x "$case_dir/wpctl" "$case_dir/brightnessctl"
 : >"$log"
 PATH=$case_dir:$PATH "$osd" volume up
 check "osd громкости меняет и показывает" grep -q 'wpctl set-volume -l 1 .* 5%+' "$log"
-check "osd громкости передает полосу" grep -q '^notify-send .*int:value:45 Громкость 45%' "$log"
+check "osd громкости показывает уровень" grep -q '^notify-send .* Volume .*45%$' "$log"
+check "osd рисует шкалу по уровню" grep -qF '">━━━━━━━━━</span><span' "$log"
 : >"$log"
 VOLUME='Volume: 0.30 [MUTED]' PATH=$case_dir:$PATH "$osd" volume mute
-check "osd сообщает о выключенном звуке" grep -q '^notify-send .*Звук выключен 30%' "$log"
+check "osd сообщает о выключенном звуке" grep -q '^notify-send .* Muted .*30%$' "$log"
 : >"$log"
 PATH=$case_dir:$PATH "$osd" brightness down
-check "osd яркости" grep -q '^notify-send .*int:value:47 Яркость 47%' "$log"
+check "osd яркости" grep -q '^notify-send .* Brightness .*47%$' "$log"
 check "osd без аргументов отклоняется" refused "$osd"
 check "osd называет себя" grep -q '^notify-send -a fata-osd ' "$log"
 check "полоса osd не попадает в историю" \
@@ -230,8 +244,9 @@ check "полоса osd не попадает в историю" \
 printf '#!/bin/sh\ncat >"%s"\n' "$case_dir/keys.txt" >"$case_dir/rofi"
 chmod +x "$case_dir/rofi"
 PATH=$case_dir:$PATH "$HOME/.local/bin/fata-keys"
-check "шпаргалка берет таблицу из README" grep -q '^Super + Q  *терминал' "$case_dir/keys.txt"
-check "в шпаргалке нет других таблиц" refused grep -q 'Набор\|assets' "$case_dir/keys.txt"
+check "шпаргалка показывает список клавиш" grep -q '^Super + Q  *Terminal' "$case_dir/keys.txt"
+check "в шпаргалке столько строк, сколько в таблице README" \
+    test "$(wc -l <"$case_dir/keys.txt")" = "$(sed -n '/^## Клавиши/,/^## Арты/p' "$repo/README.md" | grep -c '^| [^С]')"
 for bound in V "SHIFT + V" slash N "SHIFT + N"; do
     check "сочетание Super + $bound объявлено" grep -qF "\" + $bound\"" "$repo/config/hypr/modules/keybinds.lua"
 done
@@ -248,6 +263,10 @@ cp "$case_dir/narrow.jpg" "$repo/assets/art/fata-morgana/"
 check "арт 2:3 идет на блокировку" test -e "$HOME/$data/current/lock.jpg"
 check "арт 2:3 не идет в лаунчер" test ! -e "$HOME/$data/current/menu.jpg"
 check "арт 2:3 не идет в меню выключения" test ! -e "$HOME/$data/current/power.jpg"
+printf '\377\330\377\340\000\020JFIF\000\001\001\000\000\001\000\001\000\000\377\300\000\021\010\002\130\002\130\003\001\042\000\002\021\001\003\021\001\377\331' >"$repo/assets/art/fata-morgana/square.jpg"
+seen=$(for _ in $(seq 20); do "$art" link fetch && readlink "$HOME/$data/current/fetch.jpg"; done | sort -u)
+check "квадратный арт не идет в fastfetch, пока есть узкий" test "$(basename "$seen")" = narrow.jpg
+rm "$repo/assets/art/fata-morgana/square.jpg"
 printf '\377\330\377\340\000\020JFIF\000\001\001\000\000\001\000\001\000\000\377\300\000\021\010\001\220\002\130\003\001\042\000\002\021\001\003\021\001\377\331' >"$repo/assets/art/fata-morgana/narrow.jpg"
 "$art" sync
 check "широкий арт не идет на блокировку" test ! -e "$HOME/$data/current/lock.jpg"
@@ -276,8 +295,7 @@ mv "$repo/assets/art/fata-morgana" "$case_dir/arts"
 mkdir "$repo/assets/art/fata-morgana"
 "$art" sync
 cp "$case_dir/arts"/*.jpg "$repo/assets/art/fata-morgana/"
-"$art" link kitty
-check "арт kitty появляется после добавления артов" grep -q '^window_logo_path ' "$HOME/.local/state/fata-morgana/kitty-art.conf"
+check "в kitty нет картинки поверх текста" refused grep -rq window_logo "$repo/config/kitty" "$repo/bin"
 
 timeout 120 bash "$repo/install.sh" --restore >"$case_dir/out.log" 2>&1
 check "restore завершается успешно" test $? = 0
@@ -365,7 +383,7 @@ before=$(snapshot)
 setup --restore --dry-run
 check "restore --dry-run ничего не меняет" test "$before" = "$(snapshot)"
 check "restore --dry-run показывает возврат" grep -q '+ mv ' "$case_dir/out.log"
-check "restore --dry-run не говорит о выполненном" refused grep -q 'возвращены' "$case_dir/out.log"
+check "restore --dry-run не говорит о выполненном" refused grep -q 'are restored' "$case_dir/out.log"
 
 fresh pkgfail
 printf '#!/bin/sh\nexit 1\n' >"$case_dir/paru"
@@ -422,7 +440,7 @@ check "из двух прежних тем возвращается первая
 fresh nodbus
 gsettings set org.gnome.desktop.interface gtk-theme Mine
 NO_DBUS=1 setup
-check "без шины установка предупреждает о теме" grep -q 'не удалось задать gtk-theme' "$case_dir/out.log"
+check "без шины установка предупреждает о теме" grep -q 'could not set gtk-theme' "$case_dir/out.log"
 setup
 check "без шины откат не говорит об успехе" refused env NO_DBUS=1 timeout 120 bash "$repo/install.sh" --no-packages --restore
 setup --restore

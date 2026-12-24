@@ -6,7 +6,16 @@ configuration {
     drun-display-format: "{name}";
     display-drun: "☾";
     display-run: "❯";
-    display-window: "окна";
+    display-window: "";
 }
 
 @theme "theme.rasi"
+
+/* Колонка значка в поиске той же ширины, что и в списке: запрос стоит на одной вертикали с названиями. */
+inputbar {
+    spacing: 12px;
+}
+
+prompt {
+    padding: 0 7px;
+}

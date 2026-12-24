@@ -19,11 +19,11 @@ skipped=0
 
 usage() {
     cat <<'EOF'
-Использование: ./install.sh [параметры]
-  --dry-run        показать действия, ничего не меняя
-  --no-packages    только конфиги, без установки пакетов
-  --optional       поставить и необязательные пакеты
-  --restore        вернуть то, что было до установки
+Usage: ./install.sh [options]
+  --dry-run        show what would be done, change nothing
+  --no-packages    configs only, install no packages
+  --optional       install the optional packages too
+  --restore        bring back what was there before the install
 EOF
 }
 
@@ -39,13 +39,13 @@ run() {
 }
 
 check_system() {
-    ((EUID != 0)) || die "запускайте от обычного пользователя, sudo спросит пароль сам"
+    ((EUID != 0)) || die "run as a regular user, sudo will ask for the password itself"
     local release=${FATA_OS_RELEASE:-/etc/os-release} family
-    [[ -r $release ]] || die "не найден $release"
+    [[ -r $release ]] || die "$release not found"
     # shellcheck disable=SC1090
     family=$(. "$release" && printf '%s %s' "${ID:-}" "${ID_LIKE:-}")
     [[ " $family " == *" arch "* || " $family " == *" cachyos "* ]] ||
-        die "поддерживаются CachyOS, Arch Linux и производные (найдено: $family)"
+        die "only CachyOS, Arch Linux and derivatives are supported (found: $family)"
 }
 
 read_list() { sed -e 's/#.*//' -e '/^[[:space:]]*$/d' "$1"; }
@@ -62,7 +62,7 @@ install_packages() {
         manager=(paru)
     fi
     run "${manager[@]}" -S --needed "${list[@]}" ||
-        die "пакеты не установлены: обновите систему (sudo pacman -Syu) и повторите"
+        die "packages were not installed: update the system (sudo pacman -Syu) and retry"
 }
 
 # each_link <команда>: вызвать ее для каждой пары «файл репозитория, цель».
@@ -94,9 +94,9 @@ check_target() {
     local parent
     parent=$(realpath -m -- "$(dirname -- "$2")")
     [[ $parent/ != "$repo"/* ]] ||
-        die "каталог $(dirname -- "$2") ведет внутрь репозитория, уберите эту ссылку"
+        die "directory $(dirname -- "$2") points into the repository, remove that link"
     [[ $repo/ != "$parent/${2##*/}"/* ]] ||
-        die "репозиторий лежит в $2, который будет заменен: перенесите его, например в $HOME/hyprland-dots"
+        die "the repository is inside $2, which is about to be replaced: move it, for example to $HOME/hyprland-dots"
 }
 
 # Номер задает порядок отката: часам при двойной загрузке с Windows верить нельзя.
@@ -167,7 +167,7 @@ seed() {
         cat >/dev/null
     elif ((dry_run)); then
         cat >/dev/null
-        say "  + создать $target"
+        say "  + create $target"
     else
         new_backup
         saved=seeded/${target#/}
@@ -180,7 +180,7 @@ seed() {
 
 warn_own_file() {
     [[ ! -e $1 && ! -L $1 ]] || grep -qs fata-morgana "$1" ||
-        say "предупреждение: оставлен ваш $1, тема fata-morgana в нем не выбрана"
+        say "warning: your $1 was kept, the fata-morgana theme is not selected in it"
 }
 
 # Эти файлы программы переписывают сами, поэтому не ссылки.
@@ -233,7 +233,7 @@ apply_theme() {
         if ((dry_run)); then
             say "  + gsettings set org.gnome.desktop.interface $key $value"
         elif ! set_setting "$key" "'$value'"; then
-            say "предупреждение: не удалось задать $key"
+            say "warning: could not set $key"
         fi
     done <<'EOF'
 gtk-theme adw-gtk3
@@ -244,19 +244,22 @@ EOF
 }
 
 check_result() {
+    command -v locale >/dev/null && ! locale -a 2>/dev/null | grep -qiE '^en_US\.utf-?8$' &&
+        say "warning: locale en_US.UTF-8 is missing: add it to /etc/locale.gen and run sudo locale-gen"
+
     run systemctl --user enable pipewire.socket pipewire-pulse.socket wireplumber.service ||
-        say "предупреждение: службы звука не включены"
+        say "warning: audio services were not enabled"
 
     command -v systemctl >/dev/null && ! systemctl --quiet is-enabled NetworkManager 2>/dev/null &&
-        say "предупреждение: NetworkManager не включен: sudo systemctl enable --now NetworkManager"
+        say "warning: NetworkManager is not enabled: sudo systemctl enable --now NetworkManager"
 
     if grep -qs 0x10de /sys/bus/pci/devices/*/vendor && ! command -v nvidia-smi >/dev/null; then
-        say "предупреждение: драйвер NVIDIA не найден, выполните: sudo chwd -a"
+        say "warning: NVIDIA driver not found, run: sudo chwd -a"
     fi
 
     if ((!dry_run)) && command -v Hyprland >/dev/null; then
         Hyprland --verify-config -c "$config/hypr/hyprland.lua" ||
-            say "предупреждение: Hyprland нашел ошибки в конфиге. Откат: ./install.sh --restore"
+            say "warning: Hyprland found errors in the config. Undo: ./install.sh --restore"
     fi
 }
 
@@ -299,17 +302,17 @@ return_originals() {
                 order+=("$target")
             else
                 mark_handled "$dir" "$saved"
-                say "более поздняя копия оставлена в бэкапе: $dir/$saved"
+                say "a later copy stays in the backup: $dir/$saved"
             fi
         done <"$dir/manifest.tsv"
     done
     for target in "${order[@]}"; do
         saved=${copy[$target]}
         if [[ -z ${removed[$target]:-} ]] && [[ -e $target || -L $target ]]; then
-            say "пропуск, цель занята: $target (копия в $saved)"
+            say "skipped, target is taken: $target (copy in $saved)"
             skipped=1
         elif ! { run mkdir -p "$(dirname -- "$target")" && run mv -- "$saved" "$target"; }; then
-            say "не удалось вернуть: $target (копия в $saved)"
+            say "could not restore: $target (copy in $saved)"
             skipped=1
         fi
     done
@@ -337,7 +340,7 @@ restore_settings() {
         elif set_setting "$key" "${first[$key]}"; then
             mark_handled "${from[$key]}" "$key"
         else
-            say "не удалось вернуть настройку $key"
+            say "could not restore setting $key"
             skipped=1
         fi
     done
@@ -350,8 +353,8 @@ restore() {
     mapfile -t dirs < <(pending_backups)
     if ((!${#dirs[@]})); then
         local -a closed=("$backups"/*/restored)
-        [[ -e ${closed[0]} ]] || die "бэкапов нет в $backups"
-        say "Откатывать нечего: прежние бэкапы уже возвращены."
+        [[ -e ${closed[0]} ]] || die "no backups in $backups"
+        say "Nothing to restore: earlier backups are already restored."
         exit 0
     fi
     for dir in "${dirs[@]}"; do
@@ -389,17 +392,17 @@ check_system
 if ((!dry_run)); then
     mkdir -p "$state"
     exec 9>"$state/install.lock"
-    flock -n 9 || die "установка уже выполняется"
+    flock -n 9 || die "an install is already running"
 fi
 
 if ((restore_mode)); then
     restore
     if ((dry_run)); then
-        say "Пробный прогон отката: ничего не изменено."
+        say "Restore dry run: nothing was changed."
     elif ((skipped)); then
-        die "откат неполный, смотрите строки выше"
+        die "restore is incomplete, see the lines above"
     else
-        say "Прежние конфиги возвращены."
+        say "Previous configs are restored."
     fi
     exit 0
 fi
@@ -416,10 +419,10 @@ apply_theme
 check_result
 
 if ((dry_run)); then
-    say "Пробный прогон: ничего не изменено."
+    say "Dry run: nothing was changed."
     exit 0
 fi
 if [[ -n $backup_dir ]]; then
-    say "Прежние файлы: $backup_dir"
+    say "Previous files: $backup_dir"
 fi
-say "Готово. Выйдите из сеанса и войдите в Hyprland заново."
+say "Done. Log out and log back into Hyprland."

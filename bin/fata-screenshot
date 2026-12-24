@@ -12,8 +12,8 @@ case ${1:-area} in
         grim -g "$geometry" "$file"
         ;;
     screen) grim "$file" ;;
-    *) echo "использование: fata-screenshot [area|screen]" >&2; exit 64 ;;
+    *) echo "usage: fata-screenshot [area|screen]" >&2; exit 64 ;;
 esac
 
 wl-copy --type image/png < "$file"
-notify-send -i "$file" "Снимок сохранен" "$file"
+notify-send -i "$file" "Screenshot saved" "$file"

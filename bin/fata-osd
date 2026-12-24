@@ -1,6 +1,6 @@
 #!/bin/sh
 # fata-osd volume up|down|mute, fata-osd brightness up|down
-# Меняет значение и показывает его полосой в уведомлении.
+# Меняет значение и показывает его тонкой шкалой в пилюле внизу экрана.
 set -eu
 
 sink=@DEFAULT_AUDIO_SINK@
@@ -11,7 +11,7 @@ case "${1:-} ${2:-}" in
     'volume mute') wpctl set-mute "$sink" toggle ;;
     'brightness up') brightnessctl -q -e4 -n2 set 5%+ ;;
     'brightness down') brightnessctl -q -e4 -n2 set 5%- ;;
-    *) echo "использование: fata-osd volume up|down|mute | brightness up|down" >&2; exit 64 ;;
+    *) echo "usage: fata-osd volume up|down|mute | brightness up|down" >&2; exit 64 ;;
 esac
 
 if [ "$1" = volume ]; then
@@ -19,13 +19,23 @@ if [ "$1" = volume ]; then
     state=$(LC_ALL=C wpctl get-volume "$sink")
     level=$(printf '%s\n' "$state" | LC_ALL=C awk '{ printf "%d", $2 * 100 + 0.5 }')
     case $state in
-        *MUTED*) title='Звук выключен' ;;
-        *) title='Громкость' ;;
+        *MUTED*) title='Muted' icon='󰖁' fill='#98a0aa80' ;;
+        *) title='Volume' icon='󰕾' fill='#e4e7eb' ;;
     esac
 else
     level=$(brightnessctl -e4 -m | cut -d , -f 4 | tr -d %)
-    title='Яркость'
+    title='Brightness' icon='󰃠' fill='#e4e7eb'
 fi
 
+line() {
+    out='' i=0
+    while [ "$i" -lt "$1" ]; do out="${out}━" i=$((i + 1)); done
+    printf '%s' "$out"
+}
+cells=20
+filled=$(((level * cells + 50) / 100))
+[ "$filled" -le "$cells" ] || filled=$cells
+scale="<span foreground=\"$fill\">$(line "$filled")</span><span foreground=\"#98a0aa40\">$(line $((cells - filled)))</span>"
+
 notify-send -a fata-osd -t 1500 -h string:x-canonical-private-synchronous:fata-osd \
-    -h "int:value:$level" "$title" "$level%"
+    "$title" "<span size=\"13pt\">$icon</span>  $scale $(printf '%3d%%' "$level")"

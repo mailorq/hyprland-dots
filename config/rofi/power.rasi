@@ -2,26 +2,30 @@
 
 /* Высоту арта rofi берет от окна, поэтому она задана здесь. */
 window {
-    width: 620px;
+    width: 624px;
     height: 424px;
 }
 
 art {
-    width: 292px;
+    width: 296px;
     background-image: url("~/.local/share/fata-morgana/current/power.jpg", height);
 }
 
-/* Пять строк по центру, поле ввода здесь не нужно. */
+/* Пять строк по центру, поле ввода здесь не нужно: пустые блоки сверху и снизу делят остаток поровну. */
 panel {
-    children: [ "listview" ];
-    padding: 107px 18px;
+    children: [ "dummy", "listview", "dummy" ];
 }
 
 listview {
     lines: 5;
-    fixed-height: false;
+    expand: false;
 }
 
 element-icon {
     enabled: false;
+}
+
+/* Строки без значков той же высоты, что и в лаунчере: 40. */
+element {
+    padding: 9px 12px;
 }
