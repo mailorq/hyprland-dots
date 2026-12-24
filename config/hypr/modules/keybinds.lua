@@ -7,11 +7,11 @@ local function run(keys, command, opts)
 end
 
 -- Приложения и сеанс
-run(mod .. " + Q", bin .. "fata-art link kitty; kitty")
+run(mod .. " + Q", "kitty")
 run(mod .. " + Escape", "kitty btop")
 run(mod .. " + F", bin .. "fata-menu")
 run(mod .. " + V", bin .. "fata-clipboard")
-run(mod .. " + SHIFT + V", "cliphist wipe && notify-send 'История буфера очищена'")
+run(mod .. " + SHIFT + V", "cliphist wipe && notify-send 'Clipboard history cleared'")
 run(mod .. " + slash", bin .. "fata-keys")
 run(mod .. " + N", "makoctl dismiss --all")
 run(mod .. " + SHIFT + N", "makoctl restore")

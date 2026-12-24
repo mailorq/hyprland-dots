@@ -11,3 +11,8 @@ mainbox {
 element-icon {
     enabled: false;
 }
+
+/* Строки без значков той же высоты, что и в лаунчере: 40. */
+element {
+    padding: 9px 12px;
+}

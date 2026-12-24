@@ -2,51 +2,106 @@
   "layer": "top",
   "position": "top",
   "height": 36,
-  "margin-top": 8,
+  "margin-top": 12,
   "margin-left": 12,
   "margin-right": 12,
-  "spacing": 6,
+  "spacing": 8,
 
-  "modules-left": ["hyprland/workspaces", "hyprland/window"],
-  "modules-center": ["clock"],
-  "modules-right": ["hyprland/language", "pulseaudio", "network", "battery", "tray"],
+  "modules-left": ["group/system", "clock", "mpris"],
+  "modules-center": ["hyprland/workspaces"],
+  "modules-right": ["group/links", "group/levels", "hyprland/language", "tray", "group/session", "custom/power"],
 
+  "group/system": { "orientation": "inherit", "modules": ["cpu", "memory", "temperature"] },
+  "group/links": { "orientation": "inherit", "modules": ["network", "bluetooth"] },
+  "group/levels": { "orientation": "inherit", "modules": ["pulseaudio", "backlight"] },
+  "group/session": { "orientation": "inherit", "modules": ["idle_inhibitor", "battery"] },
+
+  "cpu": {
+    "interval": 5,
+    "format": "CPU {usage}%",
+    "on-click": "kitty --class fata-float btop"
+  },
+  "memory": {
+    "interval": 10,
+    "format": "RAM {percentage}%",
+    "tooltip-format": "{used:0.1f} of {total:0.1f} GiB",
+    "on-click": "kitty --class fata-float btop"
+  },
+  "temperature": {
+    "interval": 5,
+    "hwmon-path-abs": "/sys/devices/pci0000:00/0000:00:18.3/hwmon",
+    "input-filename": "temp1_input",
+    "critical-threshold": 90,
+    "format": "{temperatureC}°C",
+    "tooltip-format": "CPU temperature"
+  },
+  "clock": {
+    "locale": "C.UTF-8",
+    "format": "{:%a %d %b   %H:%M}",
+    "tooltip-format": "<tt>{calendar}</tt>"
+  },
+  "mpris": {
+    "format": "\uf001  {dynamic}",
+    "format-paused": "\uf04c  {dynamic}",
+    "dynamic-order": ["title", "artist"],
+    "dynamic-len": 16,
+    "tooltip-format": "{title}\n{artist}\n\nClick: play or pause\nMiddle: previous, right: next"
+  },
   "hyprland/workspaces": {
     "format": "{id}",
     "all-outputs": true,
     "move-to-monitor": true,
     "sort-by": "number"
   },
-  "hyprland/window": {
-    "format": "{title}",
-    "max-length": 40,
-    "separate-outputs": true
-  },
-  "clock": {
-    "format": "{:%H:%M}",
-    "format-alt": "{:%a, %d %B}",
-    "tooltip-format": "<tt>{calendar}</tt>"
-  },
-  "hyprland/language": {
-    "format": "{short}",
-    "on-click": "hyprctl switchxkblayout all next"
-  },
-  "pulseaudio": {
-    "format": "{icon}  {volume}%",
-    "format-muted": "\uf026  \u2014",
-    "format-icons": { "default": ["\uf027", "\uf028"] },
-    "on-click": "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle",
-    "on-click-right": "pavucontrol",
-    "tooltip-format": "{desc}"
-  },
   "network": {
+    "interval": 5,
     "format-wifi": "\uf1eb  {signalStrength}%",
     "format-ethernet": "\uf1e6",
     "format-disconnected": "\uf127",
     "format-disabled": "\uf127",
-    "tooltip-format-wifi": "{essid}\n{ipaddr}",
-    "tooltip-format-ethernet": "{ifname}\n{ipaddr}",
+    "tooltip-format-wifi": "{essid}\n{ipaddr}\nDown {bandwidthDownBytes}, up {bandwidthUpBytes}",
+    "tooltip-format-ethernet": "{ifname}\n{ipaddr}\nDown {bandwidthDownBytes}, up {bandwidthUpBytes}",
+    "tooltip-format-disconnected": "Disconnected",
     "on-click": "kitty --class fata-float nmtui"
+  },
+  "bluetooth": {
+    "format": "\uf294",
+    "format-off": "\uf294",
+    "format-disabled": "\uf294",
+    "format-connected": "\uf294  {num_connections}",
+    "tooltip-format": "Bluetooth {status}",
+    "tooltip-format-connected": "{device_enumerate}",
+    "on-click": "kitty --class fata-float bluetui"
+  },
+  "pulseaudio": {
+    "format": "{icon}  {volume}%",
+    "format-muted": "\uf026  off",
+    "format-icons": { "default": ["\uf027", "\uf028"] },
+    "scroll-step": 5,
+    "on-click": "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle",
+    "on-click-right": "pavucontrol",
+    "tooltip-format": "{desc}\nClick: mute, right click: mixer"
+  },
+  "backlight": {
+    "format": "\uf185  {percent}%",
+    "scroll-step": 5,
+    "tooltip-format": "Brightness, scroll to change"
+  },
+  "hyprland/language": {
+    "format": "{}",
+    "format-en": "EN",
+    "format-ru": "RU",
+    "on-click": "hyprctl switchxkblayout all next"
+  },
+  "tray": {
+    "icon-size": 16,
+    "spacing": 8
+  },
+  "idle_inhibitor": {
+    "format": "{icon}",
+    "format-icons": { "activated": "\uf06e", "deactivated": "\uf070" },
+    "tooltip-format-activated": "Stay awake: on",
+    "tooltip-format-deactivated": "Stay awake: off"
   },
   "battery": {
     "interval": 30,
@@ -57,8 +112,9 @@
     "format-icons": ["\uf244", "\uf243", "\uf242", "\uf241", "\uf240"],
     "tooltip-format": "{timeTo}"
   },
-  "tray": {
-    "icon-size": 16,
-    "spacing": 8
+  "custom/power": {
+    "format": "\uf011",
+    "tooltip-format": "Power menu",
+    "on-click": "~/.local/bin/fata-power"
   }
 }

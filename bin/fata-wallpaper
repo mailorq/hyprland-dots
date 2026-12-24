@@ -10,7 +10,7 @@ conf=${XDG_RUNTIME_DIR:?}/fata-hyprpaper.conf
 mode=${1:-random}
 case $mode in
     random|next) ;;
-    *) echo "использование: fata-wallpaper [random|next]" >&2; exit 64 ;;
+    *) echo "usage: fata-wallpaper [random|next]" >&2; exit 64 ;;
 esac
 
 list=$(find -L "$dir" -maxdepth 1 -type f \

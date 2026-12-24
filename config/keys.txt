@@ -1,0 +1,28 @@
+Super + Q                    Terminal
+Super + F                    Launcher
+Super + Escape               System monitor
+Super + V                    Clipboard history
+Super + Shift + V            Clear clipboard history
+Super + /                    This list
+Super + N                    Dismiss all notifications
+Super + Shift + N            Restore the last notification
+Super + L                    Lock
+Super + Shift + E            Power menu
+Super + W                    Next wallpaper
+Super + B                    Hide or show the bar
+Print, Shift + Print         Screenshot of an area, of the screen
+Super + Shift + C            Close window
+Super + Space                Floating window
+Super + M                    Fullscreen
+Super + J                    Rotate split
+Super + Tab                  Previous window
+Super + Arrows               Move focus
+Super + Shift + Arrows       Move window
+Super + Ctrl + Arrows        Resize window
+Super + LMB, Super + RMB     Drag, resize with the mouse
+Super + 1…0                  Workspace on the current monitor
+Super + Shift + 1…0          Send window to a workspace
+Super + Scroll               Next and previous workspace
+Super + , Super + .          Neighbour monitor (Shift moves the window)
+Alt + Shift                  Keyboard layout us / ru
+Sound, brightness, media     Work on the lock screen too

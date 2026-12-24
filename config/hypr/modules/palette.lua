@@ -1,8 +1,9 @@
--- Дождливое небо поместья: сланец, графит и бледная луна.
+-- Дождливое небо поместья: сланец, графит, бледная луна и глубокий синий.
 return {
     ink = "rgba(181a1dff)",
-    stone = "rgba(40454ecc)",
+    stone = "rgba(2a3350cc)",
     silver = "rgba(9aa4b2ff)",
     moon = "rgba(e4e7ebff)",
-    shadow = "rgba(10121466)",
+    tide = "rgba(2b3a66ff)",
+    shadow = "rgba(0c152e59)",
 }

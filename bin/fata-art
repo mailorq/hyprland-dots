@@ -1,53 +1,51 @@
 #!/bin/sh
 # Случайный арт из каталога артов для любого места в конфигах.
-#   fata-art pick          напечатать путь
+#   fata-art pick [logo]    напечатать путь, logo это под логотип fastfetch
 #   fata-art link <место>  положить случайный в current/<место>.jpg
 #   fata-art sync          подготовить все места
 set -eu
 
 data=$HOME/.local/share/fata-morgana
-state=$HOME/.local/state/fata-morgana
 
-# fits <арт> tall|frame: tall это не шире квадрата, frame еще и не уже 0.696
-# (рамка rofi такую картинку повторила бы полосой).
+# fits <арт> tall|frame|logo: tall это не шире квадрата, frame еще и не уже 0.696
+# (рамка rofi такую картинку повторила бы полосой), logo не шире 0.765
+# (шире картинка в fastfetch потеснила бы текст).
 fits() {
     # file печатает размер JPEG как ", 736x514, components 3".
     size=$(file -b "$1" | sed -n 's/.*, \([0-9]*\)x\([0-9]*\), components.*/\1 \2/p')
     # Без размера форму не проверить: такой файл в рамку не берется.
     [ -n "$size" ] || return 1
     width=${size% *} height=${size#* }
+    if [ "$2" = logo ]; then
+        [ $((width * 1000)) -le $((height * 765)) ]
+        return
+    fi
     [ "$width" -le "$height" ] || return 1
     [ "$2" != frame ] || [ $((width * 1000)) -ge $((height * 696)) ]
 }
 
-# pick [tall|frame]
+# pick [tall|frame|logo]
 pick() {
     choice=$(for art in "$data"/art/*.jpg; do
         [ -f "$art" ] || continue
         [ -z "${1:-}" ] || fits "$art" "$1" || continue
         printf '%s\n' "$art"
     done | shuf -n 1)
-    [ -n "$choice" ] || return 1
+    if [ -z "$choice" ]; then
+        # В fastfetch лучше широкий арт, чем пустое место.
+        [ "${1:-}" = logo ] || return 1
+        pick
+        return
+    fi
     printf '%s\n' "$choice"
 }
 
-# kitty не умеет пропускать пустой фон, поэтому строки пишутся только при арте.
-kitty_conf() {
-    mkdir -p "$state"
-    : > "$state/kitty-art.conf"
-    [ -e "$data/current/kitty.jpg" ] || return 0
-    printf '%s\n' \
-        "window_logo_path $data/current/kitty.jpg" \
-        'window_logo_position bottom-right' \
-        'window_logo_scale 50' \
-        'window_logo_alpha 0.22' > "$state/kitty-art.conf"
-}
-
-# Пути в hyprlock, rofi и kitty постоянны, меняется только ссылка.
+# Пути в hyprlock и rofi постоянны, меняется только ссылка.
 relink() {
     mkdir -p "$data/current"
     shape=
     case $1 in
+        fetch) shape=logo ;;
         lock) shape=tall ;;
         menu | power) shape=frame ;;
     esac
@@ -56,18 +54,15 @@ relink() {
     else
         rm -f "$data/current/$1.jpg"
     fi
-    if [ "$1" = kitty ]; then
-        kitty_conf
-    fi
 }
 
 case ${1:-} in
-    pick) pick ;;
-    link) relink "${2:?место}" ;;
+    pick) pick "${2:-}" ;;
+    link) relink "${2:?place}" ;;
     sync)
-        for place in fetch lock menu power kitty; do
+        for place in fetch lock menu power; do
             relink "$place"
         done
         ;;
-    *) echo "использование: fata-art pick | link <место> | sync" >&2; exit 64 ;;
+    *) echo "usage: fata-art pick [logo] | link <place> | sync" >&2; exit 64 ;;
 esac
